@@ -303,12 +303,17 @@ mod tests {
         // `in property <image> texture <=> image.source` is the renderer's output channel. A
         // plain CPU image exercises the same generated setter the wgpu texture takes, without
         // needing a device. It starts empty because nothing has been bound yet.
-        assert_eq!(app.get_texture().size(), slint::IntSize::default());
+        //
+        // Image::size() returns i_slint_core's IntSize, which is `euclid::default::Size2D<u32>`
+        // (internal/core/graphics.rs:29). The `slint` crate does not re-export that name, so it
+        // cannot be written out here; Slint's own tests compare against an inferred array
+        // conversion instead (internal/core/graphics/image.rs:1545, `[320, 200].into()`).
+        assert_eq!(app.get_texture().size(), Default::default());
         let buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(4, 3);
         let image = slint::Image::from_rgb8(buffer);
         app.set_texture(image.clone());
         let read_back = app.get_texture();
-        assert_eq!(read_back.size(), slint::IntSize::new(4, 3));
+        assert_eq!(read_back.size(), [4, 3].into());
         assert_eq!(read_back, image);
 
         // requested-texture-width/height are computed as `image.width / 1phx`, and the renderer

@@ -39,6 +39,12 @@ mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
 # Watcher: every 20s, append a short status block to the log and emit a JCODE_PROGRESS line so the
 # harness reports movement. Counts completed artefacts rather than trusting stdout, because the
 # interesting signal on a cold build is "units finished", not "lines printed".
+#
+# The message must always contain something that changes. A real run of `mitts -v check` sat for
+# ~20 minutes on the last few Slint units with zero rustc processes, no new unit lines, no log
+# growth and a near-constant load average; a progress line built only from those fields repeats
+# verbatim and reads as a stall. `t=${SECONDS}` is monotonic, so a quiet period still reports as
+# alive, and the rustc/fresh counts are what actually distinguish idle-from-slow.
 (
   while :; do
     sleep 20
@@ -47,9 +53,16 @@ mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
     deps=$(ls "$CARGO_TARGET_DIR"/debug/deps 2>/dev/null | wc -l)
     loaded=$(awk '{print $1}' /proc/loadavg)
     bytes=$(wc -c < "$LOG" 2>/dev/null || echo 0)
-    echo "--- [$(date +%H:%M:%S)] rustc=$running fresh_rmeta_40s=$units deps_entries=$deps load=$loaded log=${bytes}B" >> "$LOG"
-    printf 'JCODE_PROGRESS {"message":"rustc=%s fresh=%s deps=%s load=%s log=%sKB","percent":null}\n' \
-      "$running" "$units" "$deps" "$loaded" "$((bytes / 1024))"
+    done_units=$(grep -c '\[mitts::check\] • ' "$LOG" 2>/dev/null || echo 0)
+    # mitts' own CPU is the tiebreaker: it can legitimately hold a core while doing cache and
+    # dependency work with no child rustc alive. `pgrep -x` matches the executable name exactly;
+    # do not try to filter by command line here, because the subshell's positional parameters were
+    # already shifted past the log path.
+    mpid=$(pgrep -x mitts 2>/dev/null | head -1)
+    mcpu=$(ps -o pcpu= -p "${mpid:-0}" 2>/dev/null | tr -d ' ')
+    echo "--- [$(date +%H:%M:%S)] t=${SECONDS}s rustc=$running fresh_rmeta_40s=$units done_units=$done_units deps_entries=$deps load=$loaded mitts_cpu=$mcpu log=${bytes}B" >> "$LOG"
+    printf 'JCODE_PROGRESS {"message":"%ss rustc=%s units=%s fresh=%s load=%s log=%sKB","percent":null}\n' \
+      "$SECONDS" "$running" "$done_units" "$units" "$loaded" "$((bytes / 1024))"
   done
 ) &
 WATCHER=$!
