@@ -166,8 +166,13 @@ The upstream example is web-first: it has a `wasm32` dependency block, `wasm_bin
 revived, but nothing wasm is built, tested, or supported here. The target audience is this board and
 its Radeon R9 380.
 
-## Upstream
+## Upstream and licensing
 
-Derived from the Slint `wgpu_texture` example (`examples/wgpu_texture/`, Slint v1.19.1) and from
-David Marceau's `wgpu_points_cube` project, whose original notes are preserved in
-`rust/myRustSlintWasmHistory.txt`. MIT licensed, as upstream.
+Derived from David Marceau's `wgpu_points_cube` example, whose original notes are preserved in
+`rust/myRustSlintWasmHistory.txt`. The port was checked against Slint's own `wgpu_texture` example
+(`examples/wgpu_texture/` at v1.19.1) for the current property-visibility and texture-bridge idioms.
+
+MIT licensed, as upstream. See [LICENSE.md](LICENSE.md). `rust/shader.wgsl` and `ui/scene.slint` keep
+their original `Copyright © SixtyFPS GmbH <info@slint.dev>` and `SPDX-License-Identifier: MIT` headers;
+the port itself (edition 2024, Slint 1.19.1, wgpu 30 immediate data, the riscv64 build environment and
+scripts) is original work under the same terms.

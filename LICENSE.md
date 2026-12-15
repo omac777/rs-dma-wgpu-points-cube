@@ -1,8 +1,3 @@
-# License
-
-This project is MIT licensed.
-
-```
 MIT License
 
 Copyright (c) 2026 David Marceau
@@ -24,12 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-## Provenance
-
-`rust/shader.wgsl` and `ui/scene.slint` derive from the `wgpu_points_cube` example in
-[Slint](https://github.com/slint-ui/slint), which carries `Copyright © SixtyFPS GmbH
-<info@slint.dev>` and an `SPDX-License-Identifier: MIT` header on those files. Those headers
-are left in place. The port itself (edition 2024, Slint 1.19.1, wgpu 30 immediate data, the
-riscv64 build environment and scripts) is original work under the MIT terms above.
