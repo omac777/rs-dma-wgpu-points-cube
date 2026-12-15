@@ -87,30 +87,52 @@ if [ -n "${BIN:-}" ]; then
   fi
   # clang adds no .comment entry of its own, and the GCC lines there come from the Fedora crt
   # objects that clang links unchanged, so .comment can neither prove clang nor disprove gcc. The
-  # authoritative record of the driver is rustc's own command line, which `mitts test -v` prints.
+  # authoritative record of the driver is rustc's own command line, which `mitts <subcommand> -v`
+  # prints. Search every stage log, not just the release one: a release build whose dependencies are
+  # all cache hits relinks nothing and can legitimately contain no `-C linker=` line at all, and
+  # treating that as a gcc violation would be wrong in the other direction. test and clippy compile
+  # the same graph under the same config, so they carry the driver evidence.
   REL_LOG=$SCRATCH/release-sam.log
-  if [ ! -s "$REL_LOG" ]; then
-    say "    NO-GCC: VIOLATION, $REL_LOG is missing or empty, so the driver is unverified"
+  DRIVER_LOGS="$SCRATCH/test-sam.log $SCRATCH/clippy-sam.log $REL_LOG"
+  existing=$(for f in $DRIVER_LOGS; do [ -s "$f" ] && echo "$f"; done)
+  if [ -z "$existing" ]; then
+    say "    NO-GCC: VIOLATION, no stage log has content, so the driver is unverified"
     NOGCC_RC=1
   else
-    clang_n=$(grep -oE -- '-C linker=clang' "$REL_LOG" | wc -l)
-    gcc_n=$(grep -oE -- '-C linker=(cc|gcc|g\+\+|x86_64.*gcc)' "$REL_LOG" | wc -l)
-    drivers=$(grep -oE -- '-C linker=[a-z+-]*' "$REL_LOG" | sort | uniq -c | tr '\n' ' ')
-    say "    rustc linker drivers in release build: ${drivers:-none seen}"
+    clang_n=$(grep -ohE -- '-C linker=clang' $existing 2>/dev/null | wc -l)
+    gcc_n=$(grep -ohE -- '-C linker=(cc|gcc|g\+\+)' $existing 2>/dev/null | wc -l)
+    drivers=$(grep -ohE -- '-C linker=[^ `"]+' $existing 2>/dev/null | sort | uniq -c | tr '\n' ' ')
+    rel_lines=$(grep -ohE -- '-C linker=[^ `"]+' "$REL_LOG" 2>/dev/null | wc -l)
+    say "    rustc linker drivers across stage logs: ${drivers:-none seen}"
+    say "    release-stage link lines: $rel_lines (zero is possible when every unit is a cache hit)"
     if [ "$gcc_n" -gt 0 ]; then
       say "    NO-GCC: VIOLATION, $gcc_n gcc-driver invocation(s) present"
       NOGCC_RC=1
     elif [ "$clang_n" -eq 0 ]; then
-      say "    NO-GCC: VIOLATION, no -C linker=clang found, so clang was not proven to be the driver"
+      say "    NO-GCC: VIOLATION, no -C linker=clang in any stage log, so clang was never proven"
       NOGCC_RC=1
     else
       say "    NO-GCC: clean, $clang_n -C linker=clang invocations, zero gcc/cc"
       NOGCC_RC=0
     fi
   fi
+
+  # A cached release build can leave an older binary in place, and .comment on a stale artifact would
+  # prove the wrong thing. Compare against the newest input the build depends on.
+  newest_src=$(find "$PROJECT_DIR/rust" "$PROJECT_DIR/Cargo.toml" "$PROJECT_DIR/.cargo/config.toml" \
+    -newer "$BIN" -type f 2>/dev/null | head -3 | tr '\n' ' ')
+  if [ -n "$newest_src" ]; then
+    say "    FRESHNESS: VIOLATION, binary predates $newest_src -> the linker proof is about a stale artifact"
+    FRESH_RC=1
+  else
+    say "    FRESHNESS: binary is not older than any source, config or manifest input"
+    FRESH_RC=0
+  fi
+  arch=$(readelf -h "$BIN" 2>/dev/null | awk -F: '/Machine|Class/ {gsub(/^[ \t]+/,"",$2); printf "%s ", $2}')
+  say "    ELF: ${arch:-unknown}"
 else
   say "--- linker proof: NO BINARY FOUND under $CARGO_TARGET_DIR/release"
-  WILD_RC=1; NOGCC_RC=1
+  WILD_RC=1; NOGCC_RC=1; FRESH_RC=1
 fi
 
 # Any C/C++ compiled by a build script must also be clang, not gcc.
@@ -123,8 +145,8 @@ else
   CC_RC=0
 fi
 
-say "=== assertion summary: wild=$WILD_RC no-gcc=$NOGCC_RC cc=$CC_RC ==="
-if [ "${WILD_RC:-1}" -ne 0 ] || [ "${NOGCC_RC:-1}" -ne 0 ] || [ "${CC_RC:-1}" -ne 0 ]; then
+say "=== assertion summary: wild=$WILD_RC no-gcc=$NOGCC_RC cc=$CC_RC freshness=$FRESH_RC ==="
+if [ "${WILD_RC:-1}" -ne 0 ] || [ "${NOGCC_RC:-1}" -ne 0 ] || [ "${CC_RC:-1}" -ne 0 ] || [ "${FRESH_RC:-1}" -ne 0 ]; then
   say "GATES: LINKER ASSERTIONS FAILED"
   echo "PIPELINE_COMPLETE test=$TEST_RC clippy=$CLIPPY_RC release=$RELEASE_RC assertions=FAILED"
   exit 1
