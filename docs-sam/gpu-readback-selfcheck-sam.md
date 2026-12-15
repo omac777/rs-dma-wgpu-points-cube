@@ -16,15 +16,32 @@ Gated by env RS_DMA_SELFCHECK=1, run once inside RenderingSetup where
 device/queue are handed to us. No adapter request, therefore no async, therefore no
 dependency.
 
-Steps:
-1. create two RGBA8 textures 16x16 (RENDER_ATTACHMENT | COPY_SRC)
-2. build one render pipeline from the existing shader with the existing 32-byte
-   immediate layout -> proves pipeline layout with immediate_size=32 is accepted
-3. pass A: set_immediates(rotation = 0,0,0)      pass B: set_immediates(rotation = 0.9,1.7,2.5)
-4. copy each texture to a MAP_READ | COPY_DST buffer, rows padded to
-   COPY_BYTES_PER_ROW_ALIGNMENT = 256 (wgpu-types lib.rs:116)
-5. slice.map_async(Read, tx.send); device.poll(PollType::Wait{timeout:30s}); rx.recv
-6. get_mapped_range (returns a Result in wgpu 30, not a bare view), compare
+Steps (as implemented):
+1. create one RGBA8 texture, 16x16, `RENDER_ATTACHMENT | COPY_SRC`, reused by all three passes
+2. build one render pipeline from the existing shader with the existing 32-byte immediate layout
+   (`PipelineLayoutDescriptor.immediate_size`, wgpu 30.0.2 `src/api/pipeline_layout.rs:44`) -> proves
+   the layout with `immediate_size = 32` is accepted by a real device
+3. three passes, one immediate field varied at a time: baseline (rotation zero, unit light), rotated
+   (rotation 0.9/1.7/2.5, unit light), tinted (rotation zero, light 0.2/0.5/0.9)
+4. copy the texture to one `MAP_READ | COPY_DST` buffer, rows padded to
+   `COPY_BYTES_PER_ROW_ALIGNMENT` = 256
+5. `Buffer::map_async(MapMode::Read, 0..len, cb)`, then `Device::poll(PollType::Wait { .. })`, then
+   `Receiver::recv_timeout` so a callback that never fires is a reported failure, not a hang
+6. `get_mapped_range` (returns a `Result` in wgpu 30, not a bare view), strip the row padding,
+   compare the three buffers
+
+Every wgpu 30 signature used here was checked against the vendored sources rather than assumed from
+earlier versions: `set_immediates(offset: u32, data: &[u8])` (`api/render_pass.rs:536`);
+`map_async(mode, bounds, callback)` (`api/buffer.rs:392`, a `RangeBounds<BufferAddress>`, unlike the
+2-argument `BufferSlice::map_async` at `:579`); `get_mapped_range(bounds) -> Result<BufferView,
+MapRangeError>` (`api/buffer.rs:421`, and the view must be dropped before `unmap`);
+`RenderPassColorAttachment.depth_slice` (`api/render_pass.rs:625`); `RenderPassDescriptor.multiview_mask`
+(`api/render_pass.rs:682`) and `RenderPipelineDescriptor.multiview_mask` (`api/render_pipeline.rs:238`),
+both `Option<NonZeroU32>`; `PollType::Wait { submission_index, timeout }` (wgpu-types 30.0.1
+`src/lib.rs:182`); `Device::poll(PollType) -> Result<PollStatus, PollError>` (`api/device.rs:95`);
+`Device::adapter_info()` (`api/device.rs:120`) with `AdapterInfo { name, vendor, device, device_type,
+backend, .. }` (wgpu-types `src/adapter.rs:145`). Two of these are the places a port written against
+wgpu 22 or 24 breaks: the `Result` on `get_mapped_range`, and the extra descriptor fields.
 
 Expected, from shader.wgsl: `out.color = p + 0.5` where p is the rotated corner, multiplied in the
 fragment stage by `pc.light_color_and_time.xyz`. At rotation 0 and unit light the corners are exactly
