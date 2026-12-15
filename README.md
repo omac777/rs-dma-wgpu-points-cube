@@ -123,7 +123,7 @@ scripts/titan-build-env.sh     the ship-build environment
 scripts/titan-mcp-env.sh       debug variant for the Slint MCP server, not for shipping
 scripts/run-mitts-verbose-sam.sh  mitts -v wrapper with live progress
 scripts/run-gates-sam.sh          chained gates + wild/clang/no-gcc assertions
-scripts/gpu-runtime-evidence-sam.sh  live Wayland run, screenshot, linker evidence
+scripts/gpu-runtime-evidence-sam.sh  live Wayland run, adapter + GPU self-check, linker evidence
 ENVIRONMENT.md             board facts, toolchain, linker and ramdisk policy
 ```
 
@@ -166,7 +166,11 @@ assuming it: `Linker: Wild` in the binary's `.comment`, and no `-C linker=cc` or
 own command lines.
 
 `scripts/gpu-runtime-evidence-sam.sh` captures the runtime evidence: binary size, `.comment`, debug
-section count, ELF architecture, the Vulkan device summary, a live Wayland launch, and a screenshot.
+section count, ELF architecture, the Vulkan device summary, then a live Wayland run that records the
+adapter the app selected and the result of its on-GPU readback self-check. No screen capture is
+possible on this compositor (GNOME Shell 51.beta exposes neither the screencopy protocol nor an
+accessible D-Bus screenshot method), which is exactly why the proof is a pixel readback rather than a
+picture. See `docs-sam/gpu-readback-selfcheck-sam.md` for the design.
 
 `scripts/run-mitts-verbose-sam.sh` wraps a single mitts invocation with `-v`, the ramdisk environment,
 and live per-unit progress reporting.
