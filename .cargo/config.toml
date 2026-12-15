@@ -7,8 +7,9 @@
 # -Wl,--as-needed, -nodefaultlibs and friends). Going through the C driver works: `-B` points
 # the driver at the directory holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix.
 #
-# Verified on this board: `readelf -p .comment` on the output reports "Wild", so the linker
-# really is in the loop rather than silently falling back to bfd.
+# Verification still owed for THIS project: `readelf -p .comment <binary>` should report "Wild".
+# Run it after `mitts build --release`. Until that output exists, treat wild as configured but
+# unproven here, because `mitts check` never links anything and so never invokes a linker at all.
 #
 # Precedence trap: `rustflags` here is REPLACED, not merged, when RUSTFLAGS is set in the
 # environment. scripts/titan-build-env.sh therefore re-adds the same two link args, so wild is

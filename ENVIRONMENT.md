@@ -31,8 +31,12 @@ read from the system, not copied from documentation.
 | Display server | Wayland |
 
 Confirmed with `vulkaninfo --summary` and `glxinfo`. The wgpu path in this project runs on Vulkan
-through RADV, so `renderD128` must be present and the user in the `render` group for the binary to
-do anything.
+through RADV, so `/dev/dri/renderD128` must be accessible.
+
+On this box the node is `crw-rw-rw-` (world read/write), and the build user is **not** in the
+`render` group. So access works here without group membership, and adding the group is not required.
+Do not "fix" this by adding the user to `render`: it is already covered by the node mode, and the
+mode is the thing to check if a run ever fails to open the device.
 
 ## Toolchain
 
@@ -143,6 +147,16 @@ wild is a linker, not a compiler driver, so it has to be reached through `cc`. `
 arguments rustc passes. Going through the C driver works: `-B` points the driver at the directory
 holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix. That is what `.cargo/config.toml` does.
 
+What that means in practice, measured from the verbose log rather than assumed: every rustc
+invocation carries `-C linker=cc` (609 of them in the cold check), and plain `cc` on this box is
+`/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. So **the linker driver is gcc via
+ccache, and wild is selected by `-fuse-ld=wild` underneath it**. clang is not involved in Rust
+linking here.
+
+clang's role is the C++ side: `CLANGCC=clang` / `CLANGCXX=clang++` are what Skia's gn/ninja build
+reads, and `SKIA_GN_ARGS` plus `BINDGEN_EXTRA_CLANG_ARGS` point at `/usr/include/c++/16`. That is
+how the latest clang headers get used, without pretending clang links the Rust binary.
+
 Verify wild really ran, rather than assuming it:
 
 ```sh
@@ -150,6 +164,11 @@ readelf -p .comment target/release/wgpu_points_cube
 ```
 
 It should mention Wild. Absent that, the build quietly fell back to bfd.
+
+**This has not been verified yet.** The commands so far were `mitts check`, which type-checks and
+never links, so no ELF binary has been produced and nothing has passed through wild at all. The
+`.comment` check is a gate still to be run, and the claim above is the expectation, not a result. Do
+not treat the port as linker-verified until that output exists.
 
 **No global linker entry.** `~/.cargo/config.toml` deliberately has no `linker` key. Adding one
 machine-wide would break `mitts build --linker=...` for every other project. Linker selection is
