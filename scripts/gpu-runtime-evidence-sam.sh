@@ -73,14 +73,20 @@ echo "pid=$APP" >> "$RUN"
 
 # The self-check does three render/readback rounds with a 30s poll ceiling each, so give it far
 # longer than a single frame. Bail out early if the process dies on its own.
-for _ in $(seq 1 120); do
-  grep -qE "SELFCHECK (PASS|FAIL)" "$OUT/stdout-sam.log" 2>/dev/null && break
-  kill -0 "$APP" 2>/dev/null || break
+#
+# The counter is a named variable, not `_`: bash assigns the last argument of every simple command to
+# `_`, so a loop body containing `sleep 1` leaves `_` holding "1" rather than the iteration count, and
+# an elapsed-time report built from it is wrong.
+WAITED=0
+for _i in $(seq 1 180); do
+  grep -qE "SELFCHECK (PASS|FAIL)" "$OUT/stdout-sam.log" 2>/dev/null && { WAITED=$_i; break; }
+  kill -0 "$APP" 2>/dev/null || { WAITED=$_i; break; }
   sleep 1
+  WAITED=$_i
 done
 
 if kill -0 "$APP" 2>/dev/null; then
-  echo "alive after ${_}s: yes" >> "$RUN"
+  echo "still running after ${WAITED}s: yes" >> "$RUN"
   # Which GPU Slint actually picked. This board also exposes llvmpipe, so "the window appeared"
   # does not prove the hardware path; the adapter line in the app's own output does, and the
   # self-check verdict is labelled software or hardware for the same reason.
@@ -93,7 +99,7 @@ if kill -0 "$APP" 2>/dev/null; then
   wait "$APP" 2>/dev/null
   echo "terminated cleanly" >> "$RUN"
 else
-  echo "alive: NO - the app exited early" >> "$RUN"
+  echo "exited after ${WAITED}s: NO, the app exited early" >> "$RUN"
   wait "$APP" 2>/dev/null
   echo "exit code: $?" >> "$RUN"
   grep -E "SELFCHECK (PASS|FAIL)" "$OUT/stdout-sam.log" >> "$RUN" 2>&1 || true
