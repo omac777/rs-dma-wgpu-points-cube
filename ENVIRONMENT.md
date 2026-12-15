@@ -229,10 +229,12 @@ default is clang, so Skia was already on clang before this change. `SKIA_GN_ARGS
 `BINDGEN_EXTRA_CLANG_ARGS` point at `/usr/include/c++/16`, the newest libstdc++ header set on this
 board.
 
-Setting `CC`/`CXX` changes the fingerprint of every build script in the graph. The cold log recorded
-80 `build_script_build` compiles (`build_script_misses=80`), so that is the size of the invalidation.
-The first build under this environment is a full rebuild; the cost is paid once and the owner has
-ruled it acceptable against the no-gcc goal.
+Setting `CC`/`CXX` changes the fingerprint of every build script in the graph; the cold log recorded
+80 `build_script_build` compiles. Note that the first clang-configured run rebuilt about 388 of 529
+units, which is much more than the build-script count alone. Most of that is profile, not the
+compiler change: `check` produces metadata only (310 of its units) and `test` needs linkable object
+code, so switching between them invalidates work independently of `CC`/`CXX`. Expect the first build
+under a new profile to be close to a full rebuild.
 
 Verify wild really ran, rather than assuming it:
 
@@ -321,12 +323,24 @@ step, not a reason to unmount.
 `~/.cache/mitts`. That cache holds the from-source Skia build, which is expensive to reproduce;
 putting it on tmpfs means paying for it again after every reboot.
 
-One caveat found by watching a real `-v` run: mitts stages individual crate compiles under
-`~/.cache/mitts/cas/tmp` rather than under `CARGO_TARGET_DIR`, so the ramdisk mainly helps the
-final artifact directory and `TMPDIR`. The cache-on-NVMe rule still matters more. Measured after the
-first verbose check, `~/.cache/mitts` had grown to about 42 GB, so nearly all build I/O goes to the
-NVMe-backed cache. The ramdisk is not doing most of the work on this board the way it would under
+One caveat found by watching real `-v` runs: **the ramdisk does very little under mitts.** In the
+cold `check` run, 506 of 529 rustc `--out-dir` arguments pointed into
+`~/.cache/mitts/cas/tmp/stage_*` rather than `CARGO_TARGET_DIR`; re-checked during the clang `test`
+run, every sampled `--out-dir` (244) was under the cache and none was on the ramdisk. `TMPDIR` was
+also unused: `/mnt/rust-ramdisk/tmp` stayed at 0 bytes while the run was going.
+
+What the ramdisk does hold is the final artifact directory, which reached 3.5 GB once linking
+started, against 42 GB in `~/.cache/mitts`. So the cache-on-NVMe rule matters far more than the
+target-on-tmpfs rule, and the speedup usually attributed to a ramdisk target is mostly coming from
+somewhere else. Do not assume moving `CARGO_TARGET_DIR` to tmpfs will behave the way it would under
 plain cargo.
+
+Timing observed for the whole 529-unit cold `check`: 42m55s wall against 99m58s of user time, which
+is 2.33 of 8 cores on average, and the 8-slot jobserver was present but largely idle. Roughly
+23 of those 43 minutes had no rustc activity at all and no cache writes, which is a mitts-side serial
+phase rather than compilation; that pattern did not clearly reproduce in the later `test` run, so
+treat it as observed-once, not established. The practical conclusion is that `-j 8` with
+`MITTS_JOBS=8` and `-Z threads=1` is not over-subscribing this board.
 
 ## Skia
 
