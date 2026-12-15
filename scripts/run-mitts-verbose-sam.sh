@@ -7,7 +7,8 @@
 # cache hits, the compiler path in use, and the slowest units; -vv adds their environment and
 # build-script output.
 #
-# Usage: scripts/run-mitts-verbose-sam.sh <logfile> <mitts args...>
+# Usage: scripts/run-mitts-verbose-sam.sh <logfile> <mitts subcommand> [args...]
+# The subcommand comes first and this script appends -v after it, so never pass -v yourself.
 # Progress is emitted as JCODE_PROGRESS lines, which the agent harness surfaces while the task
 # runs, so the TUI shows movement instead of a bare elapsed-time counter.
 set -uo pipefail
@@ -19,6 +20,35 @@ set -a; . ./scripts/titan-build-env.sh; set +a
 
 LOG=$1; shift
 
+# mitts prints each rustc invocation only with -v, and that flag belongs AFTER the subcommand:
+# `mitts test -v --all-targets`, never `mitts -v test`. The owner has made that trailing position a
+# rule, so this wrapper takes the subcommand as its first argument, adds -v itself, and refuses any
+# verbosity the caller placed before the subcommand. That makes the contract explicit: callers cannot
+# get the placement wrong, and a wrong guess fails loudly instead of silently building the wrong
+# thing. Everything after the subcommand is passed through untouched, including the `--` that
+# separates libtest arguments and any mitts global flags that belong there.
+SUB=${1:-}
+case "$SUB" in
+  "")
+    echo "usage: $(basename "$0") <logfile> <mitts subcommand> [args...]" >&2
+    exit 2 ;;
+  -*)
+    echo "error: expected a mitts subcommand, got '$SUB'." >&2
+    echo "       Verbosity goes after the subcommand: 'mitts test -v', not 'mitts -v test'." >&2
+    echo "       This wrapper adds -v itself, so do not pass it at all." >&2
+    exit 2 ;;
+esac
+shift
+REST=()
+for a in "$@"; do
+  case "$a" in
+    -v | --verbose) ;; # dropped: this script puts verbosity in its one legal position
+    *) REST+=("$a") ;;
+  esac
+done
+CMD="mitts $SUB -v ${REST[*]-}"
+MITTS_CMD=(mitts "$SUB" -v ${REST[@]+"${REST[@]}"})
+
 # The ramdisk recipe from ../rs-dma-workspace/notesBuildWithRamDisk.txt: build and scratch go to
 # tmpfs, the cache stays on NVMe. MITTS_CACHE_DIR is deliberately not set, so it keeps its default
 # of ~/.cache/mitts on the NVMe.
@@ -27,7 +57,7 @@ export TMPDIR=${TMPDIR:-/mnt/rust-ramdisk/tmp}
 mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
 
 {
-  echo "=== $(date -Is) mitts $* ==="
+  echo "=== $(date -Is) $CMD ==="
   echo "toolchain   : $(rustc --version)"
   echo "target dir  : $CARGO_TARGET_DIR ($(df -h "$CARGO_TARGET_DIR" | awk 'NR==2{print $2" "$6}'))"
   echo "cache dir   : ${MITTS_CACHE_DIR:-$HOME/.cache/mitts} (default: NVMe, not tmpfs)"
@@ -40,7 +70,7 @@ mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
 # harness reports movement. Counts completed artefacts rather than trusting stdout, because the
 # interesting signal on a cold build is "units finished", not "lines printed".
 #
-# The message must always contain something that changes. A real run of `mitts -v check` sat for
+# The message must always contain something that changes. A real run of `mitts check -v` sat for
 # ~20 minutes on the last few Slint units with zero rustc processes, no new unit lines, no log
 # growth and a near-constant load average; a progress line built only from those fields repeats
 # verbatim and reads as a stall. `t=${SECONDS}` is monotonic, so a quiet period still reports as
@@ -68,9 +98,10 @@ mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
 WATCHER=$!
 trap 'kill "$WATCHER" 2>/dev/null' EXIT
 
-# Line-buffer through stdbuf so -v output reaches the log as it happens instead of in one flush at
-# the end. `mitts -v` prints each rustc invocation, so this is what makes the build legible.
-{ time stdbuf -oL -eL mitts -v "$@" ; } >> "$LOG" 2>&1
+# Line-buffer through stdbuf so verbose output reaches the log as it happens instead of in one flush
+# at the end. The -v placement is handled by the normalisation at the top of this script. The array
+# form is what runs, so arguments keep their boundaries; $CMD is display only.
+{ time stdbuf -oL -eL "${MITTS_CMD[@]}" ; } >> "$LOG" 2>&1
 STATUS=$?
 
 kill "$WATCHER" 2>/dev/null

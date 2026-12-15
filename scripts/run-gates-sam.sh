@@ -8,6 +8,9 @@
 #
 # It deliberately waits for any in-flight mitts to exit first: mitts takes target/.mitts-run.lock,
 # and starting a second invocation against the same target dir while one is running just blocks.
+#
+# Mitts verbosity always goes AFTER the subcommand in this project: `mitts test -v`, never
+# `mitts -v test`. run_stage enforces the order for every stage it runs.
 set -uo pipefail
 
 PROJECT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -33,10 +36,14 @@ say "=== pipeline start $(date -Is), mitts idle ==="
 run_stage() {
   name=$1; shift
   log=$SCRATCH/$name-sam.log
-  say "--- $name: mitts $* (log: $log)"
+  # Print the command exactly as it will run, -v included and in its real position.
+  say "--- $name: mitts $1 -v ${*:2} (log: $log)"
   start=$SECONDS
-  # -v always. Without it mitts prints almost nothing until the very end.
-  mitts -v "$@" > "$log" 2>&1
+  # -v always, and always AFTER the subcommand: `mitts test -v`, never `mitts -v test`. Verbosity is
+  # a per-subcommand flag in mitts, and the owner has made the trailing position a hard rule. Without
+  # it mitts prints almost nothing until the very end, which on this board reads as a 30-minute hang.
+  local sub=$1; shift
+  mitts "$sub" -v "$@" > "$log" 2>&1
   rc=$?
   dur=$((SECONDS - start))
   errs=$(grep -cE '^error' "$log" 2>/dev/null || echo 0)
@@ -80,7 +87,7 @@ if [ -n "${BIN:-}" ]; then
   fi
   # clang adds no .comment entry of its own, and the GCC lines there come from the Fedora crt
   # objects that clang links unchanged, so .comment can neither prove clang nor disprove gcc. The
-  # authoritative record of the driver is rustc's own command line, which `mitts -v` prints.
+  # authoritative record of the driver is rustc's own command line, which `mitts test -v` prints.
   REL_LOG=$SCRATCH/release-sam.log
   if [ ! -s "$REL_LOG" ]; then
     say "    NO-GCC: VIOLATION, $REL_LOG is missing or empty, so the driver is unverified"

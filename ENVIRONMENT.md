@@ -3,7 +3,9 @@
 Exact facts for the machine this project was built on, recorded 2026-12-15. Most of this was read
 from the system with the command named alongside it. Where a statement is an intention or a
 prediction rather than a measurement, it says so. The clang configuration below is now observed in a
-real project build: in the first clang-configured `mitts -v test` run every one of the 447 rustc
+real project build: in the first clang-configured verbose test run (invoked as `mitts -v test`, before
+the current `-v`-after-the-subcommand convention was set; the flags parse either way, see
+"Where `-v` goes" below) every one of the 447 rustc
 invocations it had logged when that run was stopped carried `-C linker=clang`, with `-C linker=cc`
 and `-C linker=gcc` at zero. Build numbers that still come from the older `-C linker=cc` cold check
 are labelled as such where they appear.
@@ -119,7 +121,7 @@ Do not run that casually, it throws away the Skia build below.
 
   ```sh
   set -a; . scripts/titan-build-env.sh; set +a
-  mitts -v build --release -j 8
+  mitts build -v --release -j 8
   ```
 
   It sets `RUSTUP_TOOLCHAIN=nightly`, the crash flags, `MITTS_JOBS=8`, **`CC=clang` and
@@ -163,6 +165,25 @@ hang. Always pass `-v`: every rustc command, cache hits, the compiler path, and 
 [mitts::dag] Initialized DAG: 529 units (0 pre-cached)
 [mitts::check] • unicode-script v0.5.9
 ```
+
+### Where `-v` goes
+
+`-v` is a per-subcommand flag, so it goes **after** the subcommand. Every command, script and note in
+this project uses that order:
+
+```sh
+mitts test   -v --all-targets -j 8 -- --test-threads=1
+mitts check  -v --all-targets -j 8
+mitts clippy -v --all-targets -j 8
+mitts build  -v --release -j 8
+mitts fmt    -v --check
+```
+
+Never `mitts -v test`. The owner has made the trailing position a rule for every session. Both orders
+happen to be accepted by mitts today, which is exactly why it is easy to drift, so the convention is
+stated rather than left to habit. `scripts/run-mitts-verbose-sam.sh` removes the choice: it takes the
+subcommand as its first argument, adds `-v` itself, and exits 2 on a caller that passes a flag where
+the subcommand belongs.
 
 ## The wild linker
 
@@ -246,8 +267,8 @@ before using it as a template for a check, because it is easy to draw the wrong 
   `.comment` cannot *confirm* clang either.
 - The only `.comment` line that is genuinely diagnostic here is `Linker: Wild 0.11.0`.
 
-The authoritative record of the driver is rustc's own command line, which `mitts -v` prints: grep the
-build log for `-C linker=`. `scripts/run-gates-sam.sh` does exactly that.
+The authoritative record of the driver is rustc's own command line, which `mitts <subcommand> -v`
+prints: grep the build log for `-C linker=`. `scripts/run-gates-sam.sh` does exactly that.
 
 The C/C++ side is aligned the same way: `CC=clang` / `CXX=clang++` for cc-rs, and `CLANGCC` /
 `CLANGCXX` for Skia. cc-rs checks `$CC` first (cc 1.14.0 `src/lib.rs:4596`); if it is unset the

@@ -129,7 +129,7 @@ ui/scene.slint             the Slint component
 assets/                    vendored Slint logo
 scripts/titan-build-env.sh     the ship-build environment
 scripts/titan-mcp-env.sh       debug variant for the Slint MCP server, not for shipping
-scripts/run-mitts-verbose-sam.sh  mitts -v wrapper with live progress
+scripts/run-mitts-verbose-sam.sh  mitts wrapper, adds -v after the subcommand, live progress
 scripts/run-gates-sam.sh          chained gates + wild/clang/no-gcc assertions
 scripts/gpu-runtime-evidence-sam.sh  live Wayland run, adapter + GPU self-check, linker evidence
 ENVIRONMENT.md             board facts, toolchain, linker and ramdisk policy
@@ -154,12 +154,12 @@ whose `.comment` reports `Linker: Wild 0.11.0`.
 set -a; . scripts/titan-build-env.sh; set +a
 export CARGO_TARGET_DIR=/mnt/rust-ramdisk/target TMPDIR=/mnt/rust-ramdisk/tmp
 
-mitts -v check  --all-targets -j 8
-mitts -v test   --all-targets -j 8 -- --test-threads=1
-mitts -v clippy --all-targets -j 8
-mitts -v build  --release -j 8
+mitts check  -v --all-targets -j 8
+mitts test   -v --all-targets -j 8 -- --test-threads=1
+mitts clippy -v --all-targets -j 8
+mitts build  -v --release -j 8
 readelf -p .comment /mnt/rust-ramdisk/target/release/rs-dma-wgpu-points-cube   # expect "Wild"
-mitts fmt --check                                                        # no --all, see ENVIRONMENT.md
+mitts fmt    -v --check                                                # no --all, see ENVIRONMENT.md
 ```
 
 Then run it under Wayland:
@@ -175,7 +175,7 @@ backend.
 `scripts/run-gates-sam.sh` runs test, clippy and the release build in sequence, waits for any
 in-flight mitts to release the target lock first, and then asserts the toolchain policy rather than
 assuming it: `Linker: Wild` in the binary's `.comment`, and no `-C linker=cc` or `=gcc` in rustc's
-own command lines.
+own command lines. Verbosity always follows the subcommand, `mitts test -v`, never `mitts -v test`.
 
 `scripts/gpu-runtime-evidence-sam.sh` captures the runtime evidence: binary size, `.comment`, debug
 section count, ELF architecture, the Vulkan device summary, then a live Wayland run that records the
@@ -185,7 +185,8 @@ accessible D-Bus screenshot method), which is exactly why the proof is a pixel r
 picture. See `docs-sam/gpu-readback-selfcheck-sam.md` for the design.
 
 `scripts/run-mitts-verbose-sam.sh` wraps a single mitts invocation with `-v`, the ramdisk environment,
-and live per-unit progress reporting.
+and live per-unit progress reporting. It takes the subcommand as its first argument and appends `-v`
+after it, so the placement cannot be got wrong from the outside.
 
 ## Tests
 
@@ -193,7 +194,7 @@ The unit tests are written to be headless and to need no GPU. They run on `i-sli
 
 **Status: not yet executed.** A `check` run type-checks test code but never links or runs it, and the
 two completed runs so far were both `check`. The gate that actually executes them is
-`mitts -v test --all-targets -j 8 -- --test-threads=1` below, and it has not finished yet. What
+`mitts test -v --all-targets -j 8 -- --test-threads=1` below, and it has not finished yet. What
 follows describes what each test asserts, not a passing result.
 
 - `immediate_range_matches_shader_struct` — the 32-byte immediate range, its size derived from the

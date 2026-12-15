@@ -15,7 +15,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 BIN=${1:-${CARGO_TARGET_DIR:-/mnt/rust-ramdisk/target}/release/rs-dma-wgpu-points-cube}
 [ -x "$BIN" ] || BIN=$PROJECT_DIR/target/release/rs-dma-wgpu-points-cube
 if [ ! -x "$BIN" ]; then
-  echo "no binary at $BIN; run mitts -v build --release first" >&2
+  echo "no binary at $BIN; run mitts build -v --release first" >&2
   exit 1
 fi
 
