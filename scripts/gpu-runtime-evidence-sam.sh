@@ -50,8 +50,20 @@ export XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-wayland}
   timeout 60 vulkaninfo --summary 2>&1 | grep -E "deviceName|driverID|apiVersion|deviceType" | head -8
 } > "$RUN" 2>&1
 
-# Run the app, let it draw, and capture the screen while it is up. Screenshot capability here is
-# GNOME Shell's DBus API; grim and gnome-screenshot are not installed on this box.
+# Run the app, let it draw, and collect process-level evidence while it is up.
+# Screen capture options on this box, all checked, none usable:
+#   grim                -> installed (1.5.0) but "compositor doesn't support the screen capture
+#                          protocol": GNOME Shell 51.beta does not advertise zwlr_screencopy.
+#   gnome-screenshot    -> not installed.
+#   org.gnome.Shell.Screenshot.Screenshot -> present on the bus, returns
+#                          "Error org.freedesktop.DBus.Error.AccessDenied: Screenshot is not allowed".
+#                          There is no disable-screenshot gsettings key to flip, and xdg-desktop-portal
+#                          is not running, so there is no portal route either. Running the same call as
+#                          root does not help; the session bus simply never replies.
+# So the visual evidence this step wanted is not obtainable through the compositor. The real
+# proof of the GPU path is the on-device readback in the immediate_readback test, which needs no
+# capture tool at all. What is left here is process-level evidence: that the app starts, opens
+# /dev/dri/renderD128 through RADV, and reports the adapter it chose.
 echo "--- launching app ---" >> "$RUN"
 "$BIN" > "$OUT/stdout-sam.log" 2>&1 &
 APP=$!
@@ -60,16 +72,11 @@ echo "pid=$APP" >> "$RUN"
 sleep 6
 if kill -0 "$APP" 2>/dev/null; then
   echo "alive after 6s: yes" >> "$RUN"
-  timeout 30 gdbus call --session \
-    --dest org.gnome.Shell.Screenshot \
-    --object-path /org/gnome/Shell/Screenshot \
-    --method org.gnome.Shell.Screenshot.Screenshot \
-    false false "$OUT/screenshot-sam.png" >> "$RUN" 2>&1
-  sleep 2
-  ls -l "$OUT/screenshot-sam.png" >> "$RUN" 2>&1
-  # Non-black pixels in the texture area would be the strong proof; this at least records whether
-  # the capture exists for a human to look at.
-  timeout 60 identify -verbose "$OUT/screenshot-sam.png" 2>/dev/null | grep -E "^Geometry|Mean:" | head -4 >> "$RUN" 2>&1
+  # Which GPU Slint actually picked. This board also exposes llvmpipe, so "the window appeared"
+  # does not prove the hardware path; the adapter line in the app's own output does.
+  grep -E "wgpu adapter" "$OUT/stdout-sam.log" >> "$RUN" 2>&1 || echo "  (no adapter line found)" >> "$RUN"
+  # Frame loop is running if the process survives; capture open DRM fds as corroboration.
+  ls -l /proc/$APP/fd 2>/dev/null | grep -c "renderD" | sed 's/^/renderD fds open: /' >> "$RUN"
   kill "$APP" 2>/dev/null
   wait "$APP" 2>/dev/null
   echo "terminated cleanly" >> "$RUN"
