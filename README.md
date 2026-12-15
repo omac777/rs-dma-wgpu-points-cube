@@ -112,6 +112,7 @@ mitts -v test   --all-targets -j 8 -- --test-threads=1
 mitts -v clippy --all-targets -j 8
 mitts -v build  --release -j 8
 readelf -p .comment /mnt/rust-ramdisk/target/release/wgpu_points_cube   # expect "Wild"
+mitts fmt --check                                                        # no --all, see ENVIRONMENT.md
 ```
 
 Then run it under Wayland:

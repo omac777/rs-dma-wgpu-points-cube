@@ -160,6 +160,26 @@ per-project, in this project's `.cargo/config.toml`.
 for the crash flags), the config's `rustflags` alone would be ignored. Both places therefore carry
 the same two link args.
 
+## Formatting and the `--all` trap
+
+`rustfmt.toml` copies Slint's own (`edition = "2024"`, `use_small_heuristics = "Max"`). The heuristic
+setting matters more than it looks: without it, wgpu descriptor literals such as
+`wgpu::Extent3d { width, height, depth_or_array_layers: 1 }` get exploded over five lines each.
+
+Run the formatter **without** `--all`:
+
+```sh
+mitts fmt --check    # 3 files, this package only
+```
+
+`mitts fmt --all` does not stay inside this package. It walks the path dependencies too, so it
+formats `/home/fedora/slint`'s ~1900 source files, most of which are not formatted to that tree's
+own rustfmt.toml. The gate output then looks like this project has a formatting problem when it is
+really reporting on someone else's checkout, and a bare `mitts fmt --all` would *rewrite* the Slint
+working tree. `--all` was run once with `--check` here, which is read-only, and
+`git -C /home/fedora/slint status --porcelain` confirmed 0 modified files afterwards. Do not run
+`mitts fmt --all` without `--check`.
+
 ## Native only
 
 This project builds and tests the native `riscv64gc-unknown-linux-gnu` target only. The upstream

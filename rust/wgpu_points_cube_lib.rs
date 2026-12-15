@@ -180,38 +180,36 @@ pub fn main() -> Result<(), slint::PlatformError> {
     let app_weak = app.as_weak();
 
     app.window()
-        .set_rendering_notifier(move |state, graphics_api| {
-            match state {
-                slint::RenderingState::RenderingSetup => {
-                    match graphics_api {
-                        slint::GraphicsAPI::WGPU30 { device, queue, .. } => {
-                            underlay = Some(DemoRenderer::new(device, queue));
-                        }
-                        _ => return,
-                    };
-                }
-                slint::RenderingState::BeforeRendering => {
-                    if let (Some(underlay), Some(app)) = (underlay.as_mut(), app_weak.upgrade()) {
-                        let texture = underlay.render(
-                            app.get_selected_red(),
-                            app.get_selected_green(),
-                            app.get_selected_blue(),
-                            app.get_selected_rotation_x(),
-                            app.get_selected_rotation_y(),
-                            app.get_selected_rotation_z(),
-                            app.get_requested_texture_width() as u32,
-                            app.get_requested_texture_height() as u32,
-                        );
-                        app.set_texture(slint::Image::try_from(texture).unwrap());
-                        app.window().request_redraw();
+        .set_rendering_notifier(move |state, graphics_api| match state {
+            slint::RenderingState::RenderingSetup => {
+                match graphics_api {
+                    slint::GraphicsAPI::WGPU30 { device, queue, .. } => {
+                        underlay = Some(DemoRenderer::new(device, queue));
                     }
-                }
-                slint::RenderingState::AfterRendering => {}
-                slint::RenderingState::RenderingTeardown => {
-                    drop(underlay.take());
-                }
-                _ => {}
+                    _ => return,
+                };
             }
+            slint::RenderingState::BeforeRendering => {
+                if let (Some(underlay), Some(app)) = (underlay.as_mut(), app_weak.upgrade()) {
+                    let texture = underlay.render(
+                        app.get_selected_red(),
+                        app.get_selected_green(),
+                        app.get_selected_blue(),
+                        app.get_selected_rotation_x(),
+                        app.get_selected_rotation_y(),
+                        app.get_selected_rotation_z(),
+                        app.get_requested_texture_width() as u32,
+                        app.get_requested_texture_height() as u32,
+                    );
+                    app.set_texture(slint::Image::try_from(texture).unwrap());
+                    app.window().request_redraw();
+                }
+            }
+            slint::RenderingState::AfterRendering => {}
+            slint::RenderingState::RenderingTeardown => {
+                drop(underlay.take());
+            }
+            _ => {}
         })
         .expect("Unable to set rendering notifier");
 
@@ -272,10 +270,7 @@ mod tests {
             "leftover push_constant would fail naga validation against wgpu 30"
         );
         for entry in ["vs_main", "fs_main"] {
-            assert!(
-                src.contains(&format!("fn {entry}")),
-                "pipeline requests entry point {entry}"
-            );
+            assert!(src.contains(&format!("fn {entry}")), "pipeline requests entry point {entry}");
         }
     }
 

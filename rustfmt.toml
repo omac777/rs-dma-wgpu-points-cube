@@ -1,0 +1,6 @@
+# Match the local Slint tree (/home/fedora/slint/rustfmt.toml) so this crate and the upstream
+# example it came from format identically. use_small_heuristics = "Max" is what keeps single-line
+# struct literals like `wgpu::Extent3d { width, height, depth_or_array_layers: 1 }` from being
+# exploded across five lines, which matters a lot in wgpu descriptor code.
+edition = "2024"
+use_small_heuristics = "Max"
