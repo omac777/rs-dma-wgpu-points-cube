@@ -27,14 +27,26 @@ the clang configuration below, so every completed-build number here comes from t
 | --- | --- |
 | Card | AMD Radeon R9 380 Series (TONGA) |
 | Vulkan driver | `RADV TONGA` (Mesa) |
-| Vulkan version | 1.4 |
+| Vulkan version | `1.4.354` |
 | Mesa | 26.2.0 |
+| PCI device id | `0x6939` |
+| `maxPushConstantsSize` | **256** |
 | GL renderer | Mesa 26.2.0 (Compatibility Profile) |
 | Render node | `/dev/dri/renderD128` |
-| Display server | Wayland |
+| Display server | Wayland (GNOME Shell 51.beta) |
 
-Confirmed with `vulkaninfo --summary` and `glxinfo`. The wgpu path in this project runs on Vulkan
-through RADV, so `/dev/dri/renderD128` must be accessible.
+Confirmed with `vulkaninfo` and `glxinfo`. The wgpu path in this project runs on Vulkan through
+RADV, so `/dev/dri/renderD128` must be accessible.
+
+`maxPushConstantsSize` is the number that matters for this port: wgpu 30 exposes it as
+`Limits::max_immediate_size`, and the project asks for 32 bytes of it. Recorded here because the
+runtime budget, not the API, was the thing in doubt.
+
+`vulkaninfo` lists **two** devices on this machine: `RADV TONGA` and `llvmpipe (LLVM 22.1.8, 128
+bits)`. Both report `maxPushConstantsSize = 256`, so the software rasteriser cannot be ruled out by
+limits alone. Which one wgpu picks is decided inside Slint's backend, so the app prints
+`device.adapter_info()` at startup rather than assuming. A successful run on llvmpipe would not
+be evidence about RADV.
 
 On this box the node is `crw-rw-rw-` (world read/write), and the build user is **not** in the
 `render` group. So access works here without group membership, and adding the group is not required.
