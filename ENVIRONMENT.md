@@ -3,12 +3,11 @@
 Exact facts for the machine this project was built on, recorded 2026-12-15. Most of this was read
 from the system with the command named alongside it. Where a statement is an intention or a
 prediction rather than a measurement, it says so. The clang configuration below is now observed in a
-real project build: in the first clang-configured verbose test run (invoked as `mitts -v test`, before
-the current `-v`-after-the-subcommand convention was set; the flags parse either way, see
-"Where `-v` goes" below) every one of the 447 rustc
-invocations it had logged when that run was stopped carried `-C linker=clang`, with `-C linker=cc`
-and `-C linker=gcc` at zero. Build numbers that still come from the older `-C linker=cc` cold check
-are labelled as such where they appear.
+real project build: in the first clang-configured verbose test run (typed as `mitts -v test`, before
+the current `-v`-after-the-subcommand convention was set; both orders parse, see "Where `-v` goes"
+below) every one of the 447 rustc invocations it had logged when that run was stopped carried
+`-C linker=clang`, with `-C linker=cc` and `-C linker=gcc` at zero. Build numbers that still come from
+the older `-C linker=cc` cold check are labelled as such where they appear.
 
 ## Hardware and OS
 
