@@ -3,9 +3,10 @@
 Exact facts for the machine this project was built on, recorded 2026-12-15. Most of this was read
 from the system with the command named alongside it. Where a statement is an intention or a
 prediction rather than a measurement, it says so. The clang configuration below is now observed in a
-real project build: the first clang-configured `mitts -v test` run carries `-C linker=clang` on 447
-of 447 rustc invocations, with `-C linker=cc` and `-C linker=gcc` at zero. Build numbers that still
-come from the older `-C linker=cc` cold check are labelled as such where they appear.
+real project build: in the first clang-configured `mitts -v test` run every one of the 447 rustc
+invocations it had logged when that run was stopped carried `-C linker=clang`, with `-C linker=cc`
+and `-C linker=gcc` at zero. Build numbers that still come from the older `-C linker=cc` cold check
+are labelled as such where they appear.
 
 ## Hardware and OS
 
@@ -67,7 +68,7 @@ mode is the thing to check if a run ever fails to open the device.
 | wgpu | `30.0.2` (`wgpu-types` `30.0.2`) | see `Cargo.lock` |
 | mitts | `0.5.23 (7924bb7599f7d21ebe9ae4707b6e9b6a158c02c9)` | build system |
 | wild | `Wild 0.11.0 (compatible with GNU linkers)` | at `/home/fedora/.cargo/bin/wild` |
-| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | C, C++ and linker driver, forced in config, observed on 447/447 rustc invocations |
+| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | C, C++ and linker driver, forced in config; 447/447 rustc invocations so far |
 | gcc | `16.2.1 20260819 (Red Hat 16.2.1-2)` | reachable as `cc` via ccache; was the link driver up to commit 9a7d615, now only supplies the crt objects |
 | libstdc++ headers | `/usr/include/c++/16` | needed by bindgen/Skia |
 | gn / ninja | `/usr/bin/gn`, `/usr/bin/ninja` | Skia build drivers |
@@ -195,7 +196,8 @@ clang and clang++ everywhere including Skia, with rebuild cost explicitly ruled 
 keep gcc.
 
 That clang driver choice is now **observed in a project build**, not merely intended. Counting
-`-C linker=` in the verbose log of the first clang-configured run:
+`-C linker=` in the verbose log of the first clang-configured run (stopped part-way, to rename the
+crate targets before it finished):
 
 ```text
 clang-configured test run:  -C linker=clang 447   -C linker=cc 0   -C linker=gcc 0   -fuse-ld=wild 447
