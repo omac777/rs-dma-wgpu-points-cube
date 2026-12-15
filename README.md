@@ -17,6 +17,8 @@ Ported from David Marceau's `wgpu_points_cube` example, which shipped against Sl
 See [ENVIRONMENT.md](ENVIRONMENT.md) for the exact board, toolchain and linker setup, and for why
 each unusual choice was forced.
 
+Repository: <https://github.com/omac777/rs-dma-wgpu-points-cube>
+
 ## What changed in the port
 
 | Before | After |
