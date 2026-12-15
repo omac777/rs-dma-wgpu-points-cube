@@ -16,6 +16,10 @@ set -uo pipefail
 PROJECT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$PROJECT_DIR" || exit 1
 export PATH="$HOME/.cargo/bin:$PATH"
+# Same contract as scripts/run-gates-sam.sh: MITTS selects the tool binary, and it has to be an explicit
+# variable because the PATH export above puts ~/.cargo/bin back in front of anything the caller set.
+MITTS=${MITTS:-mitts}
+command -v "$MITTS" >/dev/null 2>&1 || { echo "error: MITTS='$MITTS' not found or not executable" >&2; exit 2; }
 set -a; . ./scripts/titan-build-env.sh; set +a
 
 LOG=$1; shift
@@ -46,8 +50,8 @@ for a in "$@"; do
     *) REST+=("$a") ;;
   esac
 done
-CMD="mitts $SUB -v ${REST[*]-}"
-MITTS_CMD=(mitts "$SUB" -v ${REST[@]+"${REST[@]}"})
+CMD="$MITTS $SUB -v ${REST[*]-}"
+MITTS_CMD=("$MITTS" "$SUB" -v ${REST[@]+"${REST[@]}"})
 
 # The ramdisk recipe from ../rs-dma-workspace/notesBuildWithRamDisk.txt: build and scratch go to
 # tmpfs, the cache stays on NVMe. MITTS_CACHE_DIR is deliberately not set, so it keeps its default

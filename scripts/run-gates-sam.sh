@@ -16,6 +16,15 @@ set -uo pipefail
 PROJECT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$PROJECT_DIR" || exit 1
 export PATH="$HOME/.cargo/bin:$PATH"
+# MITTS names the tool binary for every stage below. It defaults to whatever `mitts` resolves to on
+# PATH, normally ~/.cargo/bin/mitts. Set it to gate against a locally built binary without touching the
+# installed one, for example while testing a mitts patch:
+#   MITTS=/home/fedora/mitts/target/release/mitts scripts/run-gates-sam.sh
+# An explicit variable is required rather than a PATH prefix, because the export above re-puts
+# ~/.cargo/bin first and silently discards whatever the caller had, so a PATH-only override would run
+# an unintended tool while still printing as if it had succeeded.
+MITTS=${MITTS:-mitts}
+command -v "$MITTS" >/dev/null 2>&1 || { echo "error: MITTS='$MITTS' not found or not executable" >&2; exit 2; }
 set -a; . ./scripts/titan-build-env.sh; set +a
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/rust-ramdisk/target}
 export TMPDIR=${TMPDIR:-/mnt/rust-ramdisk/tmp}
@@ -32,18 +41,19 @@ for i in $(seq 1 240); do
   sleep 10
 done
 say "=== pipeline start $(date -Is), mitts idle ==="
+say "=== tool: $MITTS ($("$MITTS" --version 2>/dev/null | head -1)) ==="
 
 run_stage() {
   name=$1; shift
   log=$SCRATCH/$name-sam.log
   # Print the command exactly as it will run, -v included and in its real position.
-  say "--- $name: mitts $1 -v ${*:2} (log: $log)"
+  say "--- $name: $MITTS $1 -v ${*:2} (log: $log)"
   start=$SECONDS
   # -v always, and always AFTER the subcommand: `mitts test -v`, never `mitts -v test`. Verbosity is
   # a per-subcommand flag in mitts, and the owner has made the trailing position a hard rule. Without
   # it mitts prints almost nothing until the very end, which on this board reads as a 30-minute hang.
   local sub=$1; shift
-  mitts "$sub" -v "$@" > "$log" 2>&1
+  "$MITTS" "$sub" -v "$@" > "$log" 2>&1
   rc=$?
   dur=$((SECONDS - start))
   errs=$(grep -cE '^error' "$log" 2>/dev/null || echo 0)
