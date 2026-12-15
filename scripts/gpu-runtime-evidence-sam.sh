@@ -61,29 +61,42 @@ export XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-wayland}
 #                          is not running, so there is no portal route either. Running the same call as
 #                          root does not help; the session bus simply never replies.
 # So the visual evidence this step wanted is not obtainable through the compositor. The real
-# proof of the GPU path is the on-device readback in the immediate_readback test, which needs no
-# capture tool at all. What is left here is process-level evidence: that the app starts, opens
-# /dev/dri/renderD128 through RADV, and reports the adapter it chose.
-echo "--- launching app ---" >> "$RUN"
-"$BIN" > "$OUT/stdout-sam.log" 2>&1 &
+# proof of the GPU path is the on-device readback, selfcheck_immediates in the lib, which needs no
+# capture tool at all: it renders three times with different immediates, copies the texture back
+# and compares bytes. Enabling it is just an env var. What this script adds on top is process-level
+# corroboration: the app starts, opens /dev/dri/renderD128 through RADV, and reports the adapter it
+# chose, so a readback result can be attributed to a named device rather than assumed.
+echo "--- launching app (self-check enabled) ---" >> "$RUN"
+RS_DMA_SELFCHECK=1 "$BIN" > "$OUT/stdout-sam.log" 2>&1 &
 APP=$!
 echo "pid=$APP" >> "$RUN"
 
-sleep 6
+# The self-check does three render/readback rounds with a 30s poll ceiling each, so give it far
+# longer than a single frame. Bail out early if the process dies on its own.
+for _ in $(seq 1 120); do
+  grep -qE "SELFCHECK (PASS|FAIL)" "$OUT/stdout-sam.log" 2>/dev/null && break
+  kill -0 "$APP" 2>/dev/null || break
+  sleep 1
+done
+
 if kill -0 "$APP" 2>/dev/null; then
-  echo "alive after 6s: yes" >> "$RUN"
+  echo "alive after ${_}s: yes" >> "$RUN"
   # Which GPU Slint actually picked. This board also exposes llvmpipe, so "the window appeared"
-  # does not prove the hardware path; the adapter line in the app's own output does.
+  # does not prove the hardware path; the adapter line in the app's own output does, and the
+  # self-check verdict is labelled software or hardware for the same reason.
   grep -E "wgpu adapter" "$OUT/stdout-sam.log" >> "$RUN" 2>&1 || echo "  (no adapter line found)" >> "$RUN"
+  grep -E "SELFCHECK (PASS|FAIL)" "$OUT/stdout-sam.log" >> "$RUN" 2>&1 \
+    || echo "  (no SELFCHECK verdict in output; did RenderingSetup reach the wgpu arm?)" >> "$RUN"
   # Frame loop is running if the process survives; capture open DRM fds as corroboration.
   ls -l /proc/$APP/fd 2>/dev/null | grep -c "renderD" | sed 's/^/renderD fds open: /' >> "$RUN"
   kill "$APP" 2>/dev/null
   wait "$APP" 2>/dev/null
   echo "terminated cleanly" >> "$RUN"
 else
-  echo "alive after 6s: NO - the app exited early" >> "$RUN"
+  echo "alive: NO - the app exited early" >> "$RUN"
   wait "$APP" 2>/dev/null
   echo "exit code: $?" >> "$RUN"
+  grep -E "SELFCHECK (PASS|FAIL)" "$OUT/stdout-sam.log" >> "$RUN" 2>&1 || true
 fi
 
 echo "--- app stdout/stderr ---" >> "$RUN"
