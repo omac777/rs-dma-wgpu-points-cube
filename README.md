@@ -197,11 +197,28 @@ two completed runs so far were both `check`. The gate that actually executes the
 `mitts test -v --all-targets -j 8 -- --test-threads=1` below, and it has not finished yet. What
 follows describes what each test asserts, not a passing result.
 
+Results get filled into this table from the actual log, never from expectation. Until a row has a
+number in it the gate did not run or did not finish.
+
+| Gate | Command | Result | Evidence |
+|---|---|---|---|
+| test | `mitts test -v --all-targets -j 8 -- --test-threads=1` | _pending_ | `test-sam.log` |
+| clippy | `mitts clippy -v --all-targets -j 8` | _pending_ | `clippy-sam.log` |
+| release build | `mitts build -v --release -j 8` | _pending_ | `release-sam.log` |
+| wild linker | `readelf -p .comment` on the release binary | _pending_ | `linker-proof-sam.sh` |
+| no gcc | `-C linker=` across every stage log | _pending_ | `linker-proof-sam.sh` |
+| GPU self-check | `RS_DMA_SELFCHECK=1` under Wayland | _pending_ | `evidence-sam/run-sam.log` |
+
 - `immediate_range_matches_shader_struct` — the 32-byte immediate range, its size derived from the
   struct, `IMMEDIATE_DATA_ALIGNMENT`, and struct size vs the two `vec4`s.
 - `shader_declares_immediate_not_push_constant` — WGSL uses `var<immediate>` and not
   `var<push_constant>`, and both entry points exist. A leftover `push_constant` would fail naga
   validation at runtime.
+- `every_immediate_field_is_read_by_the_shader` — parses the field names out of the WGSL
+  `PushConstants` struct and requires each one to be read through `pc.<field>`, plus the individual
+  lanes (`pc.rotation.x/y/z`, `pc.light_color_and_time.xyz`). Deriving the field list from the shader
+  rather than hard-coding it means a new field that Rust fills but the shader ignores fails here.
+  This is the test that `light_color_and_time` used to defeat, when it was inert.
 - `headless_backend_ui_contract` — the six properties the rendering notifier reads by name, a
   texture binding round-trip, and the requested-texture-size chain.
 

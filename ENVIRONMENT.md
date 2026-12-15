@@ -184,6 +184,32 @@ stated rather than left to habit. `scripts/run-mitts-verbose-sam.sh` removes the
 subcommand as its first argument, adds `-v` itself, and exits 2 on a caller that passes a flag where
 the subcommand belongs.
 
+### Telling a slow mitts from a stuck one
+
+Two runs on this board were interrupted while looking hung and neither was. Mitts has a long phase
+between "planned the DAG" and "started rustc" where it computes action keys and restores cache hits,
+and on this graph that phase is the slow part. Observed 2026-12-15, `test` stage, ~19 minutes in:
+
+- 513 of 529 units resolved as `Fresh ... (restored from the cache)`, so almost nothing needed
+  compiling, yet only 1 `Running` line had appeared.
+- One thread at 99.2% CPU, the other 9 sleeping. Single-threaded work, so `-j 8` does not help it.
+- `rchar` growing at roughly 95 MB/s while `read_bytes` stayed at 1.7 MB total: the bytes come from
+  the page cache, not the NVMe. It had read about 114 GB by then.
+- `wchar` flat at zero and `/mnt/rust-ramdisk/target` with no file newer than 3 minutes, i.e. still
+  restoring into the shared cache rather than writing the target dir.
+- `~/.cache/mitts/ac` at 13,870 entries and `cas/tmp/deps-<pid>-1-*` holding 70,734 staged paths.
+
+The reading is that per-unit work scales with the dependency graph, and the path dependency on
+`/home/fedora/slint` is what makes this graph expensive: that tree is 11 GB across 19,761 files, plus
+4.6 GB of registry sources. What makes it *look* hung is that stdout is block-buffered when
+redirected to a file, so a `-v` log can sit at a fixed size for many minutes while real progress
+happens. Judge liveness by `rchar`, per-thread CPU and the cache directories, not by the log size.
+
+Consequence for the gate loop: `RUSTFLAGS` and other tracked env changed between the older
+`-C linker=cc` runs and the clang ones, which invalidates action keys and forces this phase to redo
+its work. A mid-run `kill` prevents mitts from finishing its memo and index writes, so an interrupted
+run pays the cost again next time. Let the pipeline reach its own exit.
+
 ## The wild linker
 
 Use `wild`. Do not use the mitts linker.
