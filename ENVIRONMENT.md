@@ -2,9 +2,10 @@
 
 Exact facts for the machine this project was built on, recorded 2026-12-15. Most of this was read
 from the system with the command named alongside it. Where a statement is an intention or a
-prediction rather than a measurement, it says so: as of this writing no binary has been linked under
-the clang configuration below, so every completed-build number here comes from the earlier
-`-C linker=cc` run.
+prediction rather than a measurement, it says so. The clang configuration below is now observed in a
+real project build: the first clang-configured `mitts -v test` run carries `-C linker=clang` on 447
+of 447 rustc invocations, with `-C linker=cc` and `-C linker=gcc` at zero. Build numbers that still
+come from the older `-C linker=cc` cold check are labelled as such where they appear.
 
 ## Hardware and OS
 
@@ -64,8 +65,8 @@ mode is the thing to check if a run ever fails to open the device.
 | wgpu | `30.0.2` (`wgpu-types` `30.0.2`) | see `Cargo.lock` |
 | mitts | `0.5.23 (7924bb7599f7d21ebe9ae4707b6e9b6a158c02c9)` | build system |
 | wild | `Wild 0.11.0 (compatible with GNU linkers)` | at `/home/fedora/.cargo/bin/wild` |
-| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | intended C, C++ and linker driver, forced in config |
-| gcc | `16.2.1 20260819 (Red Hat 16.2.1-2)` | reachable as `cc` via ccache; **was** the link driver in every build run so far |
+| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | C, C++ and linker driver, forced in config, observed on 447/447 rustc invocations |
+| gcc | `16.2.1 20260819 (Red Hat 16.2.1-2)` | reachable as `cc` via ccache; was the link driver up to commit 9a7d615, now only supplies the crt objects |
 | libstdc++ headers | `/usr/include/c++/16` | needed by bindgen/Skia |
 | gn / ninja | `/usr/bin/gn`, `/usr/bin/ninja` | Skia build drivers |
 
@@ -184,14 +185,38 @@ directory holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix. That is w
 `.cargo/config.toml` does.
 
 What the config *replaced*, measured rather than assumed: in the first cold check every rustc
-invocation carried `-C linker=cc` (609 of them, verified by counting the `-v` log), and plain `cc` on
-this box is `/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. That was gcc driving the
-link. The project now sets `linker = "clang"`, on the project owner's instruction to use clang and
-clang++ everywhere including Skia, with rebuild cost explicitly ruled out as a reason to keep gcc.
+invocation carried `-C linker=cc` (609 of them, counting the exact string in the `-v` log; a looser
+`grep -c` for `linker=cc` gives 613 lines, so the pattern matters when reproducing it), and plain
+`cc` on this box is `/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. That was gcc
+driving the link. The project now sets `linker = "clang"`, on the project owner's instruction to use
+clang and clang++ everywhere including Skia, with rebuild cost explicitly ruled out as a reason to
+keep gcc.
 
-That clang driver choice is **intended, not yet observed in a project build.** The config change
-postdates both the completed cold check and the warm run, so no binary in this project has been
-linked by clang yet. A standalone probe was run, though, and it is real captured output:
+That clang driver choice is now **observed in a project build**, not merely intended. Counting
+`-C linker=` in the verbose log of the first clang-configured run:
+
+```text
+clang-configured test run:  -C linker=clang 447   -C linker=cc 0   -C linker=gcc 0   -fuse-ld=wild 447
+earlier gcc cold check:     -C linker=clang 0     -C linker=cc 609
+```
+
+A linked project artifact exists under the clang configuration too, which the cold check never
+produced because `check` only writes metadata. This one is the test-harness binary for the lib target
+(`strings` on it lists `tests::immediate_range_matches_shader_struct` and the other two test names),
+linked at 14:02, i.e. after the clang config landed at 13:53:
+
+```sh
+$ readelf -p .comment /mnt/rust-ramdisk/target/debug/build/rs-dma-wgpu-points-cube/5d8acf3ce8bc647a/out/wgpu_points_cube_lib-5d8acf3ce8bc647a
+  [     1]  GCC: (GNU) 16.2.1 20260819 (Red Hat 16.2.1-2)
+  [    2f]  GCC: (GNU) 16.1.1 20260703 (Red Hat 16.1.1-4)
+  [    92]  Linker: Wild 0.11.0 (compatible with GNU linkers)
+```
+
+That proves wild linked a real project target. It does not by itself prove which C driver was used,
+for the reasons below; the 447/0 line count above is what carries that.
+
+Read that output carefully before using it as a template for a check, because it is easy to draw the
+wrong conclusion from it. The same three lines came from an earlier standalone probe:
 
 ```sh
 $ rustc t.rs -o t -C linker=clang -C link-arg=-B$HOME/.cargo/bin -C link-arg=-fuse-ld=wild

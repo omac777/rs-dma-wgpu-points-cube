@@ -135,8 +135,12 @@ resolves `ui/scene.slint` from `CARGO_MANIFEST_DIR` instead of the working direc
 Everything below is native riscv64 on the Titan. Use mitts, not cargo, and always pass `-v` or the
 build looks like a hang for thirty minutes.
 
-No command in this block has been run under the clang configuration yet. The timings quoted in
-ENVIRONMENT.md come from an earlier `check` that used `-C linker=cc`.
+The `check` timings quoted in ENVIRONMENT.md come from an earlier run that used `-C linker=cc`, and
+the driver has since been switched. Under the clang configuration the `test` line below is in flight
+rather than finished, so treat it as running, not proven. What is measured is the driver itself: every
+rustc invocation in that run so far carries `-C linker=clang` (447 of them, with `-C linker=cc` and
+`-C linker=gcc` at zero), and the lib test-harness binary it had already linked reports
+`Linker: Wild 0.11.0` in its `.comment`.
 
 ```sh
 set -a; . scripts/titan-build-env.sh; set +a
