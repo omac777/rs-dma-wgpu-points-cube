@@ -544,24 +544,55 @@ mod tests {
         // nothing on screen and no compile error said so. Asserting on the source text is the only
         // cheap way to keep that from coming back, since a field can be perfectly valid and dead.
         let src = include_str!("shader.wgsl");
-        for field in ["light_color_and_time", "rotation"] {
-            // One occurrence is the struct declaration itself; anything past that is a read.
-            let uses = src.matches(&format!("pc.{field}")).count();
+
+        // Take the field names from the WGSL struct itself rather than hard-coding them, so adding
+        // a field and forgetting to read it fails here instead of quietly doing nothing.
+        let body = src
+            .split("struct PushConstants {")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("shader.wgsl must declare struct PushConstants");
+        let mut fields = Vec::new();
+        for line in body.lines() {
+            let line = line.trim();
+            if let Some((name, _ty)) = line.split_once(':') {
+                let name = name.trim();
+                if !name.is_empty() {
+                    fields.push(name.to_string());
+                }
+            }
+        }
+        assert_eq!(
+            fields,
+            vec!["light_color_and_time".to_string(), "rotation".to_string()],
+            "PushConstants fields drifted from what Rust fills in; update this test deliberately"
+        );
+
+        for field in &fields {
+            // The declaration line is `name: vec4<f32>`, so any occurrence of `pc.name` is a read
+            // rather than the declaration being counted as one.
+            let reads = src.matches(&format!("pc.{field}")).count();
             assert!(
-                uses > 0,
+                reads > 0,
                 "PushConstants::{field} is declared and filled from Rust but never read via pc.{field}"
             );
         }
-        // Padding lanes are allowed to stay unread, but say which ones, so a new field cannot
-        // quietly join the inert set.
-        assert!(src.contains("pc.rotation.x"), "rotation is applied on all three axes");
-        assert!(src.contains("pc.rotation.y"));
-        assert!(src.contains("pc.rotation.z"));
+
+        // A whole-struct read is enough for the loop above, but the example's point is that each
+        // control does something, so check the lanes individually. The .w components are deliberate
+        // padding and are excluded.
+        for lane in ["x", "y", "z"] {
+            assert!(
+                src.contains(&format!("pc.rotation.{lane}")),
+                "rotation.{lane} should be applied to the vertex position"
+            );
+        }
         assert!(
             src.contains("pc.light_color_and_time.xyz"),
-            "light colour is applied to the fragment output"
+            "light colour should be applied to the fragment output"
         );
     }
+
     // One test function per process for anything that needs the testing backend, because
     // set_platform() claims a thread-local OnceCell and returns AlreadySet on the second call,
     // which init_no_event_loop() turns into a panic. With the default harness each test gets its
