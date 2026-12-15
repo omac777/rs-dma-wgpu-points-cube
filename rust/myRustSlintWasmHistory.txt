@@ -1,0 +1,14 @@
+toolbox enter
+source ~/.cargo/env
+sudo dnf install dnf-plugins-core @development-tools llvm-test-suite clang clang-tools-extra openssl-devel gitk
+
+sudo dnf install dnf5-plugins
+sudo dnf config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo
+sudo dnf install gh --repo gh-cli
+
+cargo install wasm-pack
+
+cd ~/slint/examples/wgpu_points_cube_web/rust/
+cargo build --release
+wasm-pack build --release --target web
+python3 -m http.server

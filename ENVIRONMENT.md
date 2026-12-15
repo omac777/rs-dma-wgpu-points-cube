@@ -1,0 +1,216 @@
+# Build environment
+
+Exact facts for the machine this project was built on, recorded 2026-12-15. Everything here was
+read from the system, not copied from documentation.
+
+## Hardware and OS
+
+| Item | Value | How to check |
+| --- | --- | --- |
+| Board | Milk-V Titan | `sudo dmidecode -s system-product-name` |
+| SoC | UltraRISC UR-DP1000 | `lscpu \| grep Model` |
+| Architecture | `riscv64` | `uname -m` |
+| ISA | `rv64imafdch_zicbom_zicbop_zicboz_ziccamoa_ziccif_ziccrse_zicntr_zicsr_zifencei_zihpm_za64rs_zaamo_zalrsc_zca_zcd_zba_zbb_zbc_zbs_zkt_svade_svvptc` | `grep -m1 isa /proc/cpuinfo` |
+| mvendorid | `0x70a` | `grep mvendorid /proc/cpuinfo` |
+| Cores | 8 | `nproc` |
+| RAM | 62 GiB | `free -g` |
+| Swap | 8 GiB zram | `swapon --show` |
+| OS | Fedora Linux 45 (Server Edition) | `grep PRETTY_NAME /usr/lib/os-release` |
+| Kernel | `7.3.8-300.0.riscv64.omni.fc45.riscv64` | `uname -r` |
+
+## GPU
+
+| Item | Value |
+| --- | --- |
+| Card | AMD Radeon R9 380 Series (TONGA) |
+| Vulkan driver | `RADV TONGA` (Mesa) |
+| Vulkan version | 1.4 |
+| Mesa | 26.2.0 |
+| GL renderer | Mesa 26.2.0 (Compatibility Profile) |
+| Render node | `/dev/dri/renderD128` |
+| Display server | Wayland |
+
+Confirmed with `vulkaninfo --summary` and `glxinfo`. The wgpu path in this project runs on Vulkan
+through RADV, so `renderD128` must be present and the user in the `render` group for the binary to
+do anything.
+
+## Toolchain
+
+| Tool | Version | Note |
+| --- | --- | --- |
+| rustc | `1.102.0-nightly (fb83c26bd 2026-12-12)` | via `rustup` toolchain `nightly` |
+| cargo | `1.102.0-nightly (7eba9fe95 2026-12-11)` | |
+| rustup toolchains installed | `stable`, `nightly`, `nightly-2026-11-21`, `nightly-2026-11-20`, `nightly-2026-11-19`, `1.95.0`, `1.97.0`, `1.98.0` | `nightly` is the newest |
+| Slint | `v1.19.1`, HEAD `5d235f5fbf`, at `/home/fedora/slint` | path dependency, not crates.io |
+| wgpu | `30.0.2` (`wgpu-types` `30.0.2`) | see `Cargo.lock` |
+| mitts | `0.5.23 (7924bb7599f7d21ebe9ae4707b6e9b6a158c02c9)` | build system |
+| wild | `Wild 0.11.0 (compatible with GNU linkers)` | at `/home/fedora/.cargo/bin/wild` |
+| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | |
+| libstdc++ headers | `/usr/include/c++/16` | needed by bindgen/Skia |
+| gn / ninja | `/usr/bin/gn`, `/usr/bin/ninja` | Skia build drivers |
+
+### Why a nightly at all, and why the newest one
+
+`-Z threads=1` is a nightly-only flag and it is part of the crash workaround below, so a nightly
+toolchain is required. Use the *newest* nightly available, not a dated pin. An earlier version of
+these notes carried `nightly-2026-11-19` because the `milkv-titan-riscv` skill used it in an example
+command; that date is example text, not a requirement, and the installed `nightly`
+(`fb83c26bd 2026-12-12`) is three weeks newer. Check before building:
+
+```sh
+rustup toolchain list
+rustc +nightly --version    # and compare with any dated installs
+```
+
+If the newest nightly breaks the build, say so with the error rather than quietly downgrading.
+
+## The crash, and the flags that avoid it
+
+An optimising Rust build on this board is unstable: with default settings the machine resets
+mid-compile. Two flags together are what make builds survivable:
+
+```sh
+RUSTFLAGS="-C opt-level=1 -Z threads=1"
+```
+
+- `-C opt-level=1` keeps codegen cheap. It overrides the profile, so even `--release` builds at
+  opt-level 1. That is intentional; this is a correctness workaround, not a performance tuning.
+- `-Z threads=1` limits rustc to one codegen thread per crate. Eight cores times many threads
+  saturates the board.
+
+`MITTS_JOBS=8` caps the outer parallelism at the core count. Lower it if the board gets unstable.
+
+If a build still dies, the notes that found this workaround started from a full reset, which is:
+
+```sh
+cargo clean; mitts clean; rm -rf ~/.cache/mitts ~/.local/share/mitts
+unset CFLAGS CXXFLAGS
+```
+
+Do not run that casually, it throws away the Skia build below.
+
+## Environment scripts
+
+- `scripts/titan-build-env.sh` is the ship-build environment. Source it, then run mitts:
+
+  ```sh
+  set -a; . scripts/titan-build-env.sh; set +a
+  mitts -v build --release -j 8
+  ```
+
+  It sets `RUSTUP_TOOLCHAIN=nightly`, the crash flags, `CLANGCC`/`CLANGCXX`, `SKIA_GN_COMMAND`,
+  `SKIA_NINJA_COMMAND`, `SKIA_GN_ARGS` and `BINDGEN_EXTRA_CLANG_ARGS` (both pointing at
+  `/usr/include/c++/16`), unsets `CFLAGS`/`CXXFLAGS`, and adds the wild linker args.
+
+- `scripts/titan-mcp-env.sh` is a *debug* variant for Slint-only apps driven through the Slint MCP
+  server. It is not this project's ship build and not a general baseline. It adds
+  `SLINT_EMIT_DEBUG_INFO=1`, `RUST_MIN_STACK=16777216`, `SLINT_BACKEND=headless-skia` and an
+  isolated `MITTS_MCP_TARGET_DIR`. Do not ship anything built with it.
+
+- `scripts/run-mitts-verbose-sam.sh` runs a mitts command with `-v`, on the ramdisk, and reports
+  live progress. Read its header before writing a new build wrapper.
+
+## Why mitts, and why `-v`
+
+Mitts is a cargo drop-in (`s/cargo/mitts/`) that reads the same manifest, lockfile and cargo config
+and writes the same artifacts, and its cache let this dependency graph build incrementally where a
+plain cargo rebuild started over. It also brings a jobserver, so `-j` bounds inner as well as outer
+parallelism.
+
+Default mitts output is nearly silent. It names a unit only when that unit's output is consumed, so
+a cold build of this graph (529 units) can go thirty minutes printing nothing, which is
+indistinguishable from a hang. Always pass `-v`: every rustc command, cache hits, the compiler path,
+and the slowest units. `-vv` additionally logs their environment and build-script output. The log
+from a real run starts:
+
+```
+[mitts::plan] Planned 529 units. Deriving action keys...
+[mitts::dag] Initialized DAG: 529 units (0 pre-cached)
+[mitts::check] • unicode-script v0.5.9
+```
+
+## The wild linker
+
+Use `wild`. Do not use the mitts linker.
+
+`mitts --linker=mitts` accepts only `mitts` as a value and is documented for x86-64 and Apple
+Silicon. On this host it silently substitutes the gcc driver and bfd, conflicts with
+`-C linker=clang`, and strips `.symtab` and the `.debug_*` sections from the resulting ELF, which
+destroys the debugging evidence this project is meant to produce.
+
+wild is a linker, not a compiler driver, so it has to be reached through `cc`. `rustc
+-C linker=wild` fails, because wild does not understand the `-Wl,--as-needed` and `-nodefaultlibs`
+arguments rustc passes. Going through the C driver works: `-B` points the driver at the directory
+holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix. That is what `.cargo/config.toml` does.
+
+Verify wild really ran, rather than assuming it:
+
+```sh
+readelf -p .comment target/release/wgpu_points_cube
+```
+
+It should mention Wild. Absent that, the build quietly fell back to bfd.
+
+**No global linker entry.** `~/.cargo/config.toml` deliberately has no `linker` key. Adding one
+machine-wide would break `mitts build --linker=...` for every other project. Linker selection is
+per-project, in this project's `.cargo/config.toml`.
+
+**Precedence trap.** A `RUSTFLAGS` in the environment *replaces* the `rustflags` array in any
+`.cargo/config.toml`; the two do not merge. Since `titan-build-env.sh` exports `RUSTFLAGS` (it must,
+for the crash flags), the config's `rustflags` alone would be ignored. Both places therefore carry
+the same two link args.
+
+## Native only
+
+This project builds and tests the native `riscv64gc-unknown-linux-gnu` target only. The upstream
+example was written as a web-first demo and carries a `rust/index.html` plus wasm-gated code and
+dependencies; those are kept so the file layout matches upstream and the wasm path can be revived,
+but they are not built, not tested, and not supported here. There is no `wasm32-unknown-unknown`
+target installed, and nothing in the CI-ish command list below targets it.
+
+## Ramdisk recipe
+
+Building on tmpfs and keeping the cache on NVMe, which is much faster on this board. Two different
+ramdisk recipes exist on this machine and they must not be mixed; this is the *binary* one. The
+container recipe (`/mnt/podman-ram`) is unrelated to Rust builds.
+
+```sh
+sudo mount -t tmpfs -o size=32G,noatime tmpfs /mnt/rust-ramdisk
+sudo chown "$USER":"$USER" /mnt/rust-ramdisk
+mkdir -p /mnt/rust-ramdisk/target /mnt/rust-ramdisk/tmp
+```
+
+Then:
+
+```sh
+export CARGO_TARGET_DIR=/mnt/rust-ramdisk/target
+export TMPDIR=/mnt/rust-ramdisk/tmp
+# MITTS_CACHE_DIR is deliberately NOT set
+```
+
+`/mnt/rust-ramdisk` is tmpfs: everything in it is gone on reboot, so treat `target/` there as
+throwaway and never put a source, report, or handoff inside it.
+
+**The mitts cache stays on NVMe.** Leave `MITTS_CACHE_DIR` unset so it keeps its default of
+`~/.cache/mitts`. That cache holds the from-source Skia build, which is expensive to reproduce;
+putting it on tmpfs means paying for it again after every reboot.
+
+One caveat found by watching a real `-v` run: mitts stages individual crate compiles under
+`~/.cache/mitts/cas/tmp` rather than under `CARGO_TARGET_DIR`, so the ramdisk mainly helps the
+final artifact directory and `TMPDIR`. The cache-on-NVMe rule still matters more.
+
+## Skia
+
+Skia must be built from source on riscv64. There are no prebuilt skia binaries for this
+architecture, so any "use the prebuilt" advice from x86 documentation does not apply.
+
+Slint 1.19.1 resolves `skia-safe`/`skia-bindings` 0.157.0. That registry crate ships the full Skia
+source tree, so no separate clone is needed. The older 0.153.3 present in the registry is not what
+this build uses. `SKIA_GN_COMMAND`, `SKIA_NINJA_COMMAND`, `SKIA_GN_ARGS` and
+`BINDGEN_EXTRA_CLANG_ARGS` in `titan-build-env.sh` exist to make that from-source build find the
+right C++ headers.
+
+For this project in particular, Skia is not in the active dependency graph: the chosen features are
+`unstable-wgpu-30` plus `renderer-femtovg-wgpu`, so the FemtoVG-over-wgpu path is used rather than
+the Skia renderer. The environment variables are set anyway so the same script works for the Slint
+tree and for the MCP/headless-skia baseline.

@@ -1,0 +1,19 @@
+# Build artifacts. On this board CARGO_TARGET_DIR usually points at /mnt/rust-ramdisk/target, so
+# this path only appears if a build is run without the ramdisk.
+/target/
+**/*.rs.bk
+
+# mitts / wild scratch
+.wild/
+
+# Emacs backups. The plain personal .txt notes (myRustSlintWasmHistory.txt) are kept in the repo;
+# the editor's auto-backups of them are not.
+*~
+*.bak
+.#*
+
+# Editor and tooling state
+.idea/
+.vscode/
+*.swo
+*.swp

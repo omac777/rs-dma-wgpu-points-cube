@@ -1,0 +1,63 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: MIT
+
+import { Slider, GroupBox, HorizontalBox, VerticalBox, GridBox } from "std-widgets.slint";
+
+export component App inherits Window {
+    in property <image> texture <=> image.source;
+    out property <int> requested-texture-width: image.width / 1phx;
+    out property <int> requested-texture-height: image.height / 1phx;
+    // Fixed color properties (sliders removed)
+    out property <float> selected-red: 0.2;
+    out property <float> selected-green: 0.5;
+    out property <float> selected-blue: 0.9;
+    // Rotation properties in radians, two-way aliased to the sliders. Declared `out` because the
+    // Rust side only ever reads them (app.get_selected_rotation_x() in the rendering notifier);
+    // the sliders own the values. Note `out` means the generated Rust API is read-only: the
+    // compiler emits a private stub instead of a real setter (internal/compiler/generator/
+    // rust.rs, `if !p.read_only()`), so do not expect set_selected_rotation_* to exist.
+    out property <float> selected-rotation-x <=> rx.value;
+    out property <float> selected-rotation-y <=> ry.value;
+    out property <float> selected-rotation-z <=> rz.value;
+
+    preferred-width: 500px;
+    preferred-height: 600px;
+    title: "Slint WGPU Texture Example";
+    icon: @image-url("../assets/slint-logo-small-light.png");
+
+    VerticalBox {
+        Text {
+            text: "This text is rendered using Slint. The rotating cube below is rendered into an WGPU texture.";
+            wrap: word-wrap;
+        }
+
+        image := Image {
+            preferred-width: 640px;
+            preferred-height: 640px;
+            min-width: 64px;
+            min-height: 64px;
+            width: 100%;
+            //height: 100%;
+        }
+
+        GroupBox {
+            title: "Vertex Rotation";
+            GridBox {
+                Row {
+                    Text { text: "Rotate X:"; vertical-alignment: center; }
+                    rx := Slider { minimum: -3.141592653589793; maximum: 3.141592653589793; value: 0.0; }
+                }
+                Row {
+                    Text { text: "Rotate Y:"; vertical-alignment: center; }
+                    ry := Slider { minimum: -3.141592653589793; maximum: 3.141592653589793; value: 0.0; }
+                }
+                Row {
+                    Text { text: "Rotate Z:"; vertical-alignment: center; }
+                    rz := Slider { minimum: -3.141592653589793; maximum: 3.141592653589793; value: 0.0; }
+                }
+            }
+        }
+
+    // rotation properties are aliased to the sliders (radians)
+    }
+}

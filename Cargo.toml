@@ -1,0 +1,51 @@
+[package]
+name = "rs-dma-wgpu-points-cube"
+version = "1.19.1"
+authors = ["David Marceau <uticdmarceau2007@yahoo.ca>"]
+edition = "2024"
+# Matches the local Slint workspace (/home/fedora/slint/Cargo.toml): edition 2024, rust-version
+# 1.95. Declaring lower is not meaningful, because the path dependency already needs 1.95.
+rust-version = "1.95"
+build = "rust/build.rs"
+license = "MIT"
+publish = false
+description = "Slint UI with a wgpu point-sprite cube rendered underneath, built natively for riscv64"
+
+# The crate layout is kept as the upstream example shipped it: sources live in rust/,
+# the UI in ui/. Only the manifest is at the project root so `cargo` can be run here.
+
+[lib]
+crate-type = ["lib", "cdylib"]
+path = "rust/wgpu_points_cube_lib.rs"
+name = "wgpu_points_cube_lib"
+
+[[bin]]
+path = "rust/main.rs"
+name = "wgpu_points_cube"
+
+[dependencies]
+# Slint is taken from the local source-built checkout, not from crates.io. The
+# workspace-relative path the example used cannot work from here, so it is absolute.
+slint = { path = "/home/fedora/slint/api/rs/slint", features = [
+    "unstable-wgpu-30",
+    "renderer-femtovg-wgpu",
+] }
+bytemuck = { version = "1.25", features = ["derive"] }
+# The code names wgpu types through slint's re-export, but declaring it here keeps the
+# `wgsl` feature enabled and pins the version to the one slint 1.19.1 re-exports, so the
+# two cannot drift apart. Matches how slint's own wgpu_texture example is written.
+wgpu = { version = "30", default-features = false, features = ["wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Dormant: the web target is deliberately not built for this project. Kept so the
+# wasm-gated code in the library still resolves if it is ever revived.
+web-sys = { version = "0.3", features = ["console"] }
+wasm-bindgen = "0.2"
+console_error_panic_hook = "0.1"
+
+[build-dependencies]
+slint-build = { path = "/home/fedora/slint/api/rs/build" }
+
+[dev-dependencies]
+# Headless backend, so component construction can be tested without a window or GPU.
+i-slint-backend-testing = { path = "/home/fedora/slint/internal/backends/testing" }

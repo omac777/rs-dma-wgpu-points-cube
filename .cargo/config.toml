@@ -1,0 +1,21 @@
+# Project-local linker selection. This file deliberately lives here rather than in
+# ~/.cargo/config.toml, because that global config has no linker entry on purpose: the
+# `wild` line was removed so `mitts build --linker=...` keeps working machine-wide.
+#
+# wild is a linker, not a compiler driver, so rustc's `-Wl,...` arguments have to reach it
+# through `cc`. rustc passes `-C linker=wild` directly, which wild rejects (it does not know
+# -Wl,--as-needed, -nodefaultlibs and friends). Going through the C driver works: `-B` points
+# the driver at the directory holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix.
+#
+# Verified on this board: `readelf -p .comment` on the output reports "Wild", so the linker
+# really is in the loop rather than silently falling back to bfd.
+#
+# Precedence trap: `rustflags` here is REPLACED, not merged, when RUSTFLAGS is set in the
+# environment. scripts/titan-build-env.sh therefore re-adds the same two link args, so wild is
+# used whether or not that script has been sourced.
+[target.riscv64gc-unknown-linux-gnu]
+linker = "cc"
+rustflags = [
+    "-C", "link-arg=-B/home/fedora/.cargo/bin",
+    "-C", "link-arg=-fuse-ld=wild",
+]
