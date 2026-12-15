@@ -59,8 +59,8 @@ CLIPPY_RC=$LAST_RC
 run_stage release build --release -j 8
 RELEASE_RC=$LAST_RC
 
-# Prove wild is actually in the loop rather than silently falling back to bfd. Read the binary out
-# of wherever it landed: with CARGO_TARGET_DIR on the ramdisk it is there, not in ./target.
+# Prove wild is in the loop and that no gcc survived anywhere. Read the binary out of wherever it
+# landed: with CARGO_TARGET_DIR on the ramdisk it is there, not in ./target.
 BIN=$(find "$CARGO_TARGET_DIR"/release -maxdepth 1 -name wgpu_points_cube -type f 2>/dev/null | head -1)
 if [ -n "${BIN:-}" ]; then
   say "--- linker proof: $BIN ($(stat -c %s "$BIN") bytes)"
@@ -68,9 +68,34 @@ if [ -n "${BIN:-}" ]; then
   # Not `| xargs say`: xargs spawns a child shell that cannot see a bash function.
   nsec=$(readelf -S "$BIN" 2>/dev/null | grep -cE "\.debug_|\.symtab")
   say "    debug/symtab sections: $nsec"
+
+  # Owner directive: no gcc anywhere. Assert it instead of assuming it.
+  if readelf -p .comment "$BIN" 2>/dev/null | grep -q "Linker: Wild"; then
+    say "    WILD: confirmed in .comment"
+  else
+    say "    WILD: ABSENT from .comment -> the build fell back to another linker"
+  fi
+  if readelf -p .comment "$BIN" 2>/dev/null | grep -q "clang version"; then
+    say "    CLANG: confirmed as the link driver"
+  else
+    say "    CLANG: NOT in .comment -> something other than clang drove the link"
+  fi
+  # gcc still appears in .comment for the C runtime objects it shipped, so the meaningful check is
+  # the driver rustc was told to use, taken from the release build's own verbose log.
+  drivers=$(grep -oE "\-C linker=[a-z+]*" "$SCRATCH/release-sam.log" 2>/dev/null | sort | uniq -c | tr '\n' ' ')
+  say "    rustc linker drivers in release build: ${drivers:-none seen}"
+  if echo "$drivers" | grep -qE "linker=cc\b|linker=gcc"; then
+    say "    NO-GCC: VIOLATION, a gcc-driver invocation is present"
+  else
+    say "    NO-GCC: clean in the link step"
+  fi
 else
   say "--- linker proof: NO BINARY FOUND under $CARGO_TARGET_DIR/release"
 fi
+
+# Any C/C++ compiled by a build script must also be clang, not gcc.
+cc_lines=$(grep -ohE "(^| )CC=[a-z+]+" "$SCRATCH/release-sam.log" "$SCRATCH/clippy-sam.log" 2>/dev/null | sort -u | tr '\n' ' ')
+say "    CC= values observed in build output: ${cc_lines:-none in -v output (needs -vv)}"
 
 say "=== pipeline done $(date -Is): test=$TEST_RC clippy=$CLIPPY_RC release=$RELEASE_RC ==="
 echo "PIPELINE_COMPLETE test=$TEST_RC clippy=$CLIPPY_RC release=$RELEASE_RC"
