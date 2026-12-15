@@ -139,8 +139,8 @@ The `check` timings quoted in ENVIRONMENT.md come from an earlier run that used 
 the driver has since been switched. Under the clang configuration the `test` line below is in flight
 rather than finished, so treat it as running, not proven. What is measured is the driver itself: every
 rustc invocation in that run so far carries `-C linker=clang` (447 of them, with `-C linker=cc` and
-`-C linker=gcc` at zero), and the lib test-harness binary it had already linked reports
-`Linker: Wild 0.11.0` in its `.comment`.
+`-C linker=gcc` at zero). Separately, a `cargo test --lib` at 14:02 produced a lib test-harness binary
+whose `.comment` reports `Linker: Wild 0.11.0`.
 
 ```sh
 set -a; . scripts/titan-build-env.sh; set +a

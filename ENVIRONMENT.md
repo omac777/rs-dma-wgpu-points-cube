@@ -201,9 +201,11 @@ earlier gcc cold check:     -C linker=clang 0     -C linker=cc 609
 ```
 
 A linked project artifact exists under the clang configuration too, which the cold check never
-produced because `check` only writes metadata. This one is the test-harness binary for the lib target
-(`strings` on it lists `tests::immediate_range_matches_shader_struct` and the other two test names),
-linked at 14:02, i.e. after the clang config landed at 13:53:
+produced because `check` only writes metadata. This one came from a plain `cargo test --lib` (not
+mitts, so no `-C linker=` log survives from it; the config applies either way). It is the lib test
+harness, which `strings` confirms by listing `tests::immediate_range_matches_shader_struct` and the
+other two test names, and it was linked at 14:02, i.e. after the clang config landed at 13:53 and
+before the in-flight mitts gate started at 14:08:
 
 ```sh
 $ readelf -p .comment /mnt/rust-ramdisk/target/debug/build/rs-dma-wgpu-points-cube/5d8acf3ce8bc647a/out/wgpu_points_cube_lib-5d8acf3ce8bc647a
