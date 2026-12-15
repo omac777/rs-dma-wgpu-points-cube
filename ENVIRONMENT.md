@@ -400,10 +400,29 @@ readelf -p .comment "$CARGO_TARGET_DIR/release/rs-dma-wgpu-points-cube"
 with `CARGO_TARGET_DIR=/mnt/rust-ramdisk/target`. It should mention Wild. Absent that, the build
 quietly fell back to bfd.
 
-**This has not been verified for this project yet.** The commands run so far were `mitts check`,
-which type-checks and never links, so no ELF binary has been produced and nothing has passed through
-wild at all. The `.comment` check is a gate still to be run, and the sentence above is the
-expectation, not a result. Do not treat the port as linker-verified until that output exists.
+**Verified (2026-12-15).** `scripts/run-gates-sam.sh` runs this as a gate and fails closed if the banner is
+absent. Observed on `/mnt/rust-ramdisk/target/release/rs-dma-wgpu-points-cube` (42,716,264 bytes):
+
+```text
+  [     1]  GCC: (GNU) 16.2.1 20260819 (Red Hat 16.2.1-2)
+  [    2f]  GCC: (GNU) 16.1.1 20260703 (Red Hat 16.1.1-4)
+  [    5d]  rustc version 1.102.0-nightly (fb83c26bd 2026-12-12)
+  [    92]  Linker: Wild 0.11.0 (compatible with GNU linkers)
+```
+
+The two GCC lines are expected and are not evidence of a gcc driver: they come from the Fedora crt objects that
+clang links unchanged. Only the `Linker:` line identifies the linker, and `.comment` can neither prove clang nor
+disprove gcc. The authoritative record of the driver is rustc's own command line in the `-v` stage logs, which
+the same script greps for `-C linker=clang` and rejects any `cc`/`gcc`/`g++`.
+
+The identical bytes are in the durable copy at
+`/home/fedora/milkv-titan-f45-vibe-jcode/bin-sam/rs-dma-wgpu-points-cube` (sha256
+`256153b1fd15909bde3d16392da79147bef73730fe788061a11e460432a1e4a5`), which exists because
+`/mnt/rust-ramdisk` is tmpfs and its contents do not survive a reboot.
+
+**Owner-tested (2026-12-15).** Beyond the automated gates, the shipped binary was run interactively on the
+board and the goal was accepted on that basis. `SELFCHECK PASS (hardware)` on AMD Radeon R9 380 / RADV TONGA,
+Vulkan, with `RS_DMA_SELFCHECK=1`; plain invocation opens the Slint window under an active Wayland session.
 
 **No global linker entry.** `~/.cargo/config.toml` deliberately has no `linker` key. Adding one
 machine-wide would break `mitts build --linker=...` for every other project. Selection of both the
