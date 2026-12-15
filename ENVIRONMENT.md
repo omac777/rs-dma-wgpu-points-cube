@@ -211,13 +211,22 @@ export TMPDIR=/mnt/rust-ramdisk/tmp
 `/mnt/rust-ramdisk` is tmpfs: everything in it is gone on reboot, so treat `target/` there as
 throwaway and never put a source, report, or handoff inside it.
 
+**Do not unmount it as cleanup.** The mount stays up for the whole project, through every build and
+test iteration, the commit, and the push, until the owner explicitly says to bring the
+MilkvMotorWerks team down. A cold build of this graph is 529 units and takes over half an hour, so
+tearing the mount down early makes any follow-up fix expensive. Copying a finished binary out to the
+project's own `target/` is an optional archival step, not a reason to unmount.
+
 **The mitts cache stays on NVMe.** Leave `MITTS_CACHE_DIR` unset so it keeps its default of
 `~/.cache/mitts`. That cache holds the from-source Skia build, which is expensive to reproduce;
 putting it on tmpfs means paying for it again after every reboot.
 
 One caveat found by watching a real `-v` run: mitts stages individual crate compiles under
 `~/.cache/mitts/cas/tmp` rather than under `CARGO_TARGET_DIR`, so the ramdisk mainly helps the
-final artifact directory and `TMPDIR`. The cache-on-NVMe rule still matters more.
+final artifact directory and `TMPDIR`. The cache-on-NVMe rule still matters more. Measured during
+the first verbose check, `/mnt/rust-ramdisk/target` held about 29 MB while `~/.cache/mitts` grew to
+about 42 GB, so nearly all build I/O goes to the NVMe-backed cache. The ramdisk is not doing most of
+the work on this board the way it would under plain cargo.
 
 ## Skia
 
