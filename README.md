@@ -21,18 +21,22 @@ Repository: <https://github.com/omac777/rs-dma-wgpu-points-cube>
 
 ## What changed in the port
 
+Measured against the fetched original (`rust/Cargo.toml`, `version = "1.14.0"`, edition 2021), not
+from memory:
+
 | Before | After |
 | --- | --- |
-| `slint = { workspace = true }` (Slint 1.14, from the example's workspace) | path deps on `/home/fedora/slint` at v1.19.1 |
+| `slint = { path = "../../../api/rs/slint", features = ["unstable-wgpu-27"] }` | path dep on `/home/fedora/slint` at v1.19.1 with `unstable-wgpu-30` |
+| `bytemuck = { workspace = true }`, `wgpu-27 = { workspace = true, ... }` | direct version requirements, `wgpu = "30"` |
 | `use slint::wgpu_27::{...}` | `use slint::wgpu_30::{WGPUConfiguration, WGPUSettings, wgpu}` |
 | `.require_wgpu_27(...)` | `.require_wgpu_30(...)` |
 | `slint::GraphicsAPI::WGPU27 { device, queue }` | `slint::GraphicsAPI::WGPU30 { device, queue, .. }` |
 | push constants | wgpu 30 immediates |
 | `var<push_constant> pc` in WGSL | `var<immediate> pc` |
 | `multiview: None` | `multiview_mask: None` |
-| edition 2021, `rust-version 1.88` | edition 2024, `rust-version 1.95` |
-| `serde` / `serde_json` | removed, unused |
-| nested `rust/Cargo.toml`, `../../logo` asset path | root `Cargo.toml`, vendored `assets/slint-logo-small-light.png` |
+| edition 2021, no `rust-version` declared | edition 2024, `rust-version = "1.95"` |
+| `serde` / `serde_json` present | removed, unused |
+| manifest in `rust/`, asset at `../../../logo/slint-logo-small-light.png` | root `Cargo.toml`, vendored `assets/slint-logo-small-light.png` |
 
 ### Push constants became immediates
 
@@ -71,18 +75,40 @@ const IMMEDIATE_SIZE: u32 = size_of::<PushConstants>() as u32;
 
 so the pipeline layout and the device limit cannot drift apart from the struct. The struct is two
 `[f32; 4]` fields, 32 bytes, which matches the WGSL `PushConstants` struct with its two `vec4`s.
-32 is a long way under the Vulkan budget (128 to 256 bytes on RADV), so there is room to add fields.
+
+On Vulkan, immediates are push constants by another name: `wgpu-hal-30.0.2/src/vulkan/adapter.rs:1746`
+sets `max_immediate_size: limits.max_push_constants_size` and `vulkan/command.rs:948` implements
+`set_immediates` as `cmd_push_constants` with `ShaderStageFlags::ALL`. Measured on this board with
+`vulkaninfo`: RADV TONGA reports `maxPushConstantsSize = 256`, so 32 bytes has 8x headroom. No
+extension is required; `VK_EXT_extended_dynamic_state3` is not involved and does not appear anywhere
+in `wgpu-hal-30.0.2/src`.
 
 The struct name was kept as `PushConstants` on both sides even though the mechanism is now
 immediates. The test `immediate_range_matches_shader_struct` pins the Rust size, the WGSL address
 space, and the alignment multiple together, so a rename on one side shows up as a failure.
+
+### One immediate field is inert
+
+`light_color_and_time` is written every frame by `DemoRenderer::render` and read by nothing. The
+shader only touches `pc.rotation` (three components, at byte offsets 16..28), and `set_immediates`
+writes the full 0..32 range, so the required slots are a subset of what is written and the pass is
+valid. `out.color` comes from vertex position, not from the light colour.
+
+This is inherited, not a port regression: the upstream shader has the same unused field and the same
+`fs_main` that ignores it, so the behaviour is preserved deliberately rather than cleaned up.
+
+It does matter for verification. Moving the sliders will visibly rotate the cube, but there is no UI
+control that can change the colour or time fields, so a screenshot proves the `rotation` half of the
+immediate range reaches the GPU and says nothing about the other half. It also means a hypothetical
+regression that dropped `light_color_and_time` from the struct would shrink `IMMEDIATE_SIZE` to 16 and
+still render correctly, so the size is pinned by the test rather than by observation.
 
 ## Layout
 
 ```
 Cargo.toml                 package manifest, at the root so mitts/cargo can be run here; points
                            [lib] and [[bin]] at rust/, and build = "rust/build.rs"
-.cargo/config.toml         project-local wild linker selection
+.cargo/config.toml         project-local wild linker selection, plus forced clang CC/CXX/CLANGCC/CLANGCXX
 rust/
   build.rs                 compiles ui/scene.slint
   main.rs                  thin binary entry point
@@ -93,7 +119,11 @@ rust/
   myRustSlintWasmHistory.txt  author's original notes, preserved as-is
 ui/scene.slint             the Slint component
 assets/                    vendored Slint logo
-scripts/                   Titan build environments and the verbose runner
+scripts/titan-build-env.sh     the ship-build environment
+scripts/titan-mcp-env.sh       debug variant for the Slint MCP server, not for shipping
+scripts/run-mitts-verbose-sam.sh  mitts -v wrapper with live progress
+scripts/run-gates-sam.sh          chained gates + wild/clang/no-gcc assertions
+scripts/gpu-runtime-evidence-sam.sh  live Wayland run, screenshot, linker evidence
 ENVIRONMENT.md             board facts, toolchain, linker and ramdisk policy
 ```
 
@@ -104,6 +134,9 @@ resolves `ui/scene.slint` from `CARGO_MANIFEST_DIR` instead of the working direc
 
 Everything below is native riscv64 on the Titan. Use mitts, not cargo, and always pass `-v` or the
 build looks like a hang for thirty minutes.
+
+No command in this block has been run under the clang configuration yet. The timings quoted in
+ENVIRONMENT.md come from an earlier `check` that used `-C linker=cc`.
 
 ```sh
 set -a; . scripts/titan-build-env.sh; set +a
@@ -127,12 +160,25 @@ It needs `/dev/dri/renderD128` and a Wayland session; the renderer is selected b
 `BackendSelector::require_wgpu_30`, which will fail rather than silently fall back to another
 backend.
 
-`scripts/run-mitts-verbose-sam.sh` wraps a mitts invocation with `-v`, the ramdisk environment, and
-live per-unit progress reporting.
+`scripts/run-gates-sam.sh` runs test, clippy and the release build in sequence, waits for any
+in-flight mitts to release the target lock first, and then asserts the toolchain policy rather than
+assuming it: `Linker: Wild` in the binary's `.comment`, and no `-C linker=cc` or `=gcc` in rustc's
+own command lines.
+
+`scripts/gpu-runtime-evidence-sam.sh` captures the runtime evidence: binary size, `.comment`, debug
+section count, ELF architecture, the Vulkan device summary, a live Wayland launch, and a screenshot.
+
+`scripts/run-mitts-verbose-sam.sh` wraps a single mitts invocation with `-v`, the ramdisk environment,
+and live per-unit progress reporting.
 
 ## Tests
 
-The unit tests are headless and need no GPU. They run on `i-slint-backend-testing`:
+The unit tests are written to be headless and to need no GPU. They run on `i-slint-backend-testing`.
+
+**Status: not yet executed.** A `check` run type-checks test code but never links or runs it, and the
+two completed runs so far were both `check`. The gate that actually executes them is
+`mitts -v test --all-targets -j 8 -- --test-threads=1` below, and it has not finished yet. What
+follows describes what each test asserts, not a passing result.
 
 - `immediate_range_matches_shader_struct` — the 32-byte immediate range, its size derived from the
   struct, `IMMEDIATE_DATA_ALIGNMENT`, and struct size vs the two `vec4`s.
@@ -148,10 +194,14 @@ what turn that into a compile error.
 
 Two constraints on how they are written:
 
-- `init_no_event_loop()` claims a thread-local `OnceCell` and panics on a second call. Anything
-  needing the testing backend therefore lives in one test function, which also removes any
-  dependence on harness scheduling.
-- Tests run with `--test-threads=1`, matching the rest of the Slint tree on this board.
+- `init_no_event_loop()` calls `set_platform()`, which returns `AlreadySet` if the thread-local
+  `GLOBAL_CONTEXT` is claimed and `init_no_event_loop()` turns that into a panic. Under the default
+  harness each test runs on its own thread so repeat calls look harmless, but `--test-threads=1`
+  puts them on one thread and the second call would panic. Anything needing the testing backend
+  therefore lives in a single test function, which removes the dependence on harness scheduling.
+- Tests are run with `--test-threads=1` for the reason above. That is this project's own choice, not
+  a convention imported from the Slint tree: no `--test-threads=1` appears in Slint's CI configs or
+  scripts on this checkout.
 
 Property visibility matters for the tests. `selected-rotation-*` are declared `out`, so Slint emits
 a getter but **no** public setter (see `internal/compiler/generator/rust.rs`, where setter emission
@@ -176,3 +226,7 @@ MIT licensed, as upstream. See [LICENSE.md](LICENSE.md). `rust/shader.wgsl` and 
 their original `Copyright © SixtyFPS GmbH <info@slint.dev>` and `SPDX-License-Identifier: MIT` headers;
 the port itself (edition 2024, Slint 1.19.1, wgpu 30 immediate data, the riscv64 build environment and
 scripts) is original work under the same terms.
+
+The build environment under `scripts/` and the notes in [ENVIRONMENT.md](ENVIRONMENT.md) are specific
+to one machine: they reference a particular Slint checkout path, a particular mount point, and a
+particular GPU. Treat them as a worked example for a riscv64 board rather than portable setup.

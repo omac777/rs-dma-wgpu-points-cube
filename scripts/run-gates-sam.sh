@@ -75,13 +75,18 @@ if [ -n "${BIN:-}" ]; then
   else
     say "    WILD: ABSENT from .comment -> the build fell back to another linker"
   fi
-  if readelf -p .comment "$BIN" 2>/dev/null | grep -q "clang version"; then
-    say "    CLANG: confirmed as the link driver"
+  # clang does not add its own .comment entry: only the linker and the C runtime objects do. A
+  # measured clang+wild link shows "Linker: Wild 0.11.0" plus GCC lines inherited from the Fedora
+  # crt objects, and no clang line at all. So .comment can neither prove clang nor disprove gcc here.
+  # The authoritative record of the driver is rustc's own command line, checked below.
+  if readelf -p .comment "$BIN" 2>/dev/null | grep -q "Linker: Wild"; then
+    say "    WILD: confirmed in .comment"
   else
-    say "    CLANG: NOT in .comment -> something other than clang drove the link"
+    say "    WILD: ABSENT from .comment -> the build fell back to another linker"
   fi
-  # gcc still appears in .comment for the C runtime objects it shipped, so the meaningful check is
-  # the driver rustc was told to use, taken from the release build's own verbose log.
+  # gcc still appears in .comment for the C runtime objects Fedora ships, so its presence there is
+  # not evidence of anything. The meaningful check is the driver rustc was told to use, taken from
+  # the release build's own verbose log.
   drivers=$(grep -oE "\-C linker=[a-z+]*" "$SCRATCH/release-sam.log" 2>/dev/null | sort | uniq -c | tr '\n' ' ')
   say "    rustc linker drivers in release build: ${drivers:-none seen}"
   if echo "$drivers" | grep -qE "linker=cc\b|linker=gcc"; then

@@ -32,6 +32,26 @@ const IMMEDIATE_SIZE: u32 = size_of::<PushConstants>() as u32;
 
 impl DemoRenderer {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        // Runtime proof of which GPU Slint's backend actually selected and whether the immediate
+        // range was honoured. Slint owns adapter selection, so this is the only place the app can
+        // see it. It matters because this board also exposes llvmpipe: a green screenshot taken on
+        // the software rasteriser would not prove anything about RADV. Note that
+        // device.limits().max_immediate_size always echoes the requested value (wgpu-core sets
+        // device.limits = required_limits at device_creation, resource.rs:553), so it can never
+        // reveal a shortfall. The adapter, not the device, is the source of the real budget.
+        let info = device.adapter_info();
+        eprintln!(
+            "wgpu adapter: {} vendor=0x{:x} device=0x{:x} type={:?} driver={} {} backend={:?} ({} requested immediate bytes)",
+            info.name,
+            info.vendor,
+            info.device,
+            info.device_type,
+            info.driver,
+            info.driver_info,
+            info.backend,
+            IMMEDIATE_SIZE,
+        );
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
@@ -247,9 +267,11 @@ mod tests {
             "immediate range must be a multiple of IMMEDIATE_DATA_ALIGNMENT"
         );
         // PushConstants is two vec4s, which is also the WGSL struct's size. If a field is added
-        // and IMMEDIATE_SIZE grows past the device's max_immediate_size, the pipeline layout
-        // fails at runtime; the budget on Vulkan is documented as 128-256 bytes, so 32 is safe on
-        // RADV Tonga.
+        // and IMMEDIATE_SIZE grows past the adapter's max_immediate_size, device creation fails
+        // outright with RequestDeviceError::LimitsExceeded (wgpu-core instance.rs:940), not silently.
+        // Measured budget on this board: RADV TONGA reports maxPushConstantsSize = 256, which the
+        // Vulkan backend maps straight onto max_immediate_size
+        // (wgpu-hal-30.0.2/src/vulkan/adapter.rs:1746), so 32 has 8x headroom.
         assert_eq!(align_of::<PushConstants>(), 4);
         assert_eq!(
             size_of::<PushConstants>(),

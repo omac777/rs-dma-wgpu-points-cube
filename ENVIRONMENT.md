@@ -1,7 +1,10 @@
 # Build environment
 
-Exact facts for the machine this project was built on, recorded 2026-12-15. Everything here was
-read from the system, not copied from documentation.
+Exact facts for the machine this project was built on, recorded 2026-12-15. Most of this was read
+from the system with the command named alongside it. Where a statement is an intention or a
+prediction rather than a measurement, it says so: as of this writing no binary has been linked under
+the clang configuration below, so every completed-build number here comes from the earlier
+`-C linker=cc` run.
 
 ## Hardware and OS
 
@@ -44,13 +47,13 @@ mode is the thing to check if a run ever fails to open the device.
 | --- | --- | --- |
 | rustc | `1.102.0-nightly (fb83c26bd 2026-12-12)` | via `rustup` toolchain `nightly` |
 | cargo | `1.102.0-nightly (7eba9fe95 2026-12-11)` | |
-| rustup toolchains installed | `stable`, `nightly`, `nightly-2026-11-21`, `nightly-2026-11-20`, `nightly-2026-11-19`, `1.95.0`, `1.97.0`, `1.98.0` | `nightly` is the newest |
+| rustup toolchains installed | `stable`, `nightly`, `nightly-2026-11-21`, `nightly-2026-11-20`, `nightly-2026-11-19`, `nightly-2026-08-02`, `nightly-2026-04-16`, `nightly-2025-12-11`, `1.98.0`, `1.97.0`, `1.95.0` (11 total) | `nightly` is the newest |
 | Slint | `v1.19.1`, HEAD `5d235f5fbf`, at `/home/fedora/slint` | path dependency, not crates.io |
 | wgpu | `30.0.2` (`wgpu-types` `30.0.2`) | see `Cargo.lock` |
 | mitts | `0.5.23 (7924bb7599f7d21ebe9ae4707b6e9b6a158c02c9)` | build system |
 | wild | `Wild 0.11.0 (compatible with GNU linkers)` | at `/home/fedora/.cargo/bin/wild` |
-| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | C, C++ and linker driver, everywhere |
-| gcc | `16.2.1 20260819 (Red Hat 16.2.1-2)` | reachable as `cc` only via ccache; not used here |
+| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | intended C, C++ and linker driver, forced in config |
+| gcc | `16.2.1 20260819 (Red Hat 16.2.1-2)` | reachable as `cc` via ccache; **was** the link driver in every build run so far |
 | libstdc++ headers | `/usr/include/c++/16` | needed by bindgen/Skia |
 | gn / ninja | `/usr/bin/gn`, `/usr/bin/ninja` | Skia build drivers |
 
@@ -103,9 +106,21 @@ Do not run that casually, it throws away the Skia build below.
   mitts -v build --release -j 8
   ```
 
-  It sets `RUSTUP_TOOLCHAIN=nightly`, the crash flags, `CLANGCC`/`CLANGCXX`, `SKIA_GN_COMMAND`,
-  `SKIA_NINJA_COMMAND`, `SKIA_GN_ARGS` and `BINDGEN_EXTRA_CLANG_ARGS` (both pointing at
-  `/usr/include/c++/16`), unsets `CFLAGS`/`CXXFLAGS`, and adds the wild linker args.
+  It sets `RUSTUP_TOOLCHAIN=nightly`, the crash flags, `MITTS_JOBS=8`, **`CC=clang` and
+  `CXX=clang++`**, `CLANGCC`/`CLANGCXX`, `SKIA_GN_COMMAND`, `SKIA_NINJA_COMMAND`, `SKIA_GN_ARGS` and
+  `BINDGEN_EXTRA_CLANG_ARGS` (both pointing at `/usr/include/c++/16`), unsets
+  `CFLAGS`/`CXXFLAGS`, and adds the wild linker args. The `CC`/`CXX` pair is what carries the no-gcc
+  rule to non-cargo tooling; without it only cargo's own `[env]` would enforce it.
+
+- `scripts/run-gates-sam.sh` runs the remaining gates in sequence (test, clippy, release build) and
+  then asserts the toolchain policy: `Linker: Wild` in `.comment`, and no `-C linker=cc` or `=gcc`
+  anywhere in rustc's own command lines. It waits for any in-flight mitts to release the target lock
+  before starting, so it can be queued behind another build.
+
+- `scripts/gpu-runtime-evidence-sam.sh` captures the runtime side: binary size, `.comment`, section
+  counts, ELF architecture, the Vulkan device summary, then a live Wayland launch and a screenshot.
+  A green build does not prove the GPU path works, because the immediate-data feature is only
+  resolved at device-creation time.
 
 - `scripts/titan-mcp-env.sh` is a *debug* variant for Slint-only apps driven through the Slint MCP
   server. It is not this project's ship build and not a general baseline. It adds
@@ -118,15 +133,14 @@ Do not run that casually, it throws away the Skia build below.
 ## Why mitts, and why `-v`
 
 Mitts is a cargo drop-in (`s/cargo/mitts/`) that reads the same manifest, lockfile and cargo config
-and writes the same artifacts, and its cache let this dependency graph build incrementally where a
-plain cargo rebuild started over. It also brings a jobserver, so `-j` bounds inner as well as outer
-parallelism.
+and writes the same artifacts. It also brings a jobserver, so `-j` bounds inner as well as outer
+parallelism. Whether it beats cargo on *this* dependency graph has not been measured here; no A/B run
+exists, so no speedup is claimed.
 
 Default mitts output is nearly silent. It names a unit only when that unit's output is consumed, so
-a cold build of this graph (529 units) can go thirty minutes printing nothing, which is
-indistinguishable from a hang. Always pass `-v`: every rustc command, cache hits, the compiler path,
-and the slowest units. `-vv` additionally logs their environment and build-script output. The log
-from a real run starts:
+a cold build of this graph can go thirty minutes printing nothing, which is indistinguishable from a
+hang. Always pass `-v`: every rustc command, cache hits, the compiler path, and the slowest units.
+`-vv` additionally logs their environment and build-script output. The log from a real run starts:
 
 ```
 [mitts::plan] Planned 529 units. Deriving action keys...
@@ -138,59 +152,94 @@ from a real run starts:
 
 Use `wild`. Do not use the mitts linker.
 
-`mitts --linker=mitts` accepts only `mitts` as a value and is documented for x86-64 and Apple
-Silicon. On this host it silently substitutes the gcc driver and bfd, conflicts with
-`-C linker=clang`, and strips `.symtab` and the `.debug_*` sections from the resulting ELF, which
-destroys the debugging evidence this project is meant to produce.
+`--linker` is a flag on `mitts build`, `test` and `run` only; there is no top-level `mitts --linker`
+(it errors with `unexpected argument '--linker' found`) and `check`, `clippy` and `fmt` do not accept
+it. The only value it takes is `mitts`, and `mitts build --help` describes it as selecting "the
+experimental linker for native Linux x86-64 or Apple Silicon executables". riscv64 is outside that
+stated support window, which is on its own enough reason not to use it here.
 
-wild is a linker, not a compiler driver, so it has to be reached through `cc`. `rustc
--C linker=wild` fails, because wild does not understand the `-Wl,--as-needed` and `-nodefaultlibs`
-arguments rustc passes. Going through the C driver works: `-B` points the driver at the directory
-holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix. That is what `.cargo/config.toml` does.
+An earlier version of these notes claimed the mitts linker "silently substitutes the gcc driver and
+bfd" and strips `.symtab` and `.debug_*`. That is not supported by the evidence on this box: the two
+December-13 test artifacts behind the claim are byte-identical 25740272-byte files, both reported
+`stripped` by `file`, with no `.comment`, `.symtab` or `.debug_*` sections at all, so they cannot
+discriminate between the two linkers. The recommendation stands on the documented architecture
+support, not on that observation.
 
-What that means in practice, measured rather than assumed: in the first cold check every rustc
-invocation carried `-C linker=cc` (609 of them), and plain `cc` on this box is
-`/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. That was gcc driving the link, which is
-not what is wanted. The project now sets `linker = "clang"` in `.cargo/config.toml`, on the owner's
-instruction to use clang and clang++ everywhere including Skia.
+wild is a linker, not a compiler driver, so it has to be reached through a C/C++ driver, which here
+is clang. `rustc -C linker=wild` fails, because wild does not understand the `-Wl,--as-needed` and
+`-nodefaultlibs` arguments rustc passes. Going through the driver works: `-B` points clang at the
+directory holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix. That is what
+`.cargo/config.toml` does.
 
-Verified that clang works as the driver with wild, before committing to it:
+What the config *replaced*, measured rather than assumed: in the first cold check every rustc
+invocation carried `-C linker=cc` (609 of them, verified by counting the `-v` log), and plain `cc` on
+this box is `/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. That was gcc driving the
+link. The project now sets `linker = "clang"`, on the project owner's instruction to use clang and
+clang++ everywhere including Skia, with rebuild cost explicitly ruled out as a reason to keep gcc.
+
+That clang driver choice is **intended, not yet observed in a project build.** The config change
+postdates both the completed cold check and the warm run, so no binary in this project has been
+linked by clang yet. A standalone probe was run, though, and it is real captured output:
 
 ```sh
-rustc t.rs -o t -C linker=clang -C link-arg=-B$HOME/.cargo/bin -C link-arg=-fuse-ld=wild
-readelf -p .comment t | grep -i wild
-#   Linker: Wild 0.11.0 (compatible with GNU linkers)
+$ rustc t.rs -o t -C linker=clang -C link-arg=-B$HOME/.cargo/bin -C link-arg=-fuse-ld=wild
+$ file t
+t: ELF 64-bit LSB pie executable, UCB RISC-V, RVC, double-float ABI, version 1 (SYSV), dynamically linked
+$ readelf -p .comment t
+
+String dump of section '.comment':
+  [     1]  GCC: (GNU) 16.2.1 20260819 (Red Hat 16.2.1-2)
+  [    2f]  GCC: (GNU) 16.1.1 20260703 (Red Hat 16.1.1-4)
+  [    5d]  rustc version 1.102.0-nightly (fb83c26bd 2026-12-12)
+  [    92]  Linker: Wild 0.11.0 (compatible with GNU linkers)
 ```
 
-So rustc's `-Wl,...` arguments do reach wild correctly through clang; only `-C linker=wild` direct
-fails, because wild does not understand `-Wl,--as-needed`, `-nodefaultlibs` and friends.
+So rustc's `-Wl,...` arguments do reach wild correctly through clang. Read that output carefully
+before using it as a template for a check, because it is easy to draw the wrong conclusion from it:
 
-The C/C++ side is aligned the same way: `CC=clang` / `CXX=clang++` for cc-rs (whose candidate order
-in cc 1.14.0 `src/lib.rs:4575` is gcc, cc, clang, so it needs to be told), and `CLANGCC` / `CLANGCXX`
-for Skia. skia-bindings prefers `CLANGCC` over `CC` specifically because `CC` is often gcc
-(`skia-bindings-0.157.0/build_support/skia/config.rs:43-50`) and its own default is clang, so Skia was
-already on clang. `SKIA_GN_ARGS` and `BINDGEN_EXTRA_CLANG_ARGS` point at `/usr/include/c++/16`, the
-newest libstdc++ header set on this board.
+- The two GCC lines are **not** a gcc link. They come from the C runtime objects Fedora ships, which
+  clang links in unchanged. `readelf -p .comment` therefore cannot disprove gcc as the driver.
+- clang adds no `.comment` entry of its own. There is no `clang version` string to grep for, so
+  `.comment` cannot *confirm* clang either.
+- The only `.comment` line that is genuinely diagnostic here is `Linker: Wild 0.11.0`.
 
-Setting `CC`/`CXX` changes the fingerprint of every build script in the graph, about 240 units, so the
-first build under this environment is a full rebuild. That cost is paid once.
+The authoritative record of the driver is rustc's own command line, which `mitts -v` prints: grep the
+build log for `-C linker=`. `scripts/run-gates-sam.sh` does exactly that.
+
+The C/C++ side is aligned the same way: `CC=clang` / `CXX=clang++` for cc-rs, and `CLANGCC` /
+`CLANGCXX` for Skia. cc-rs checks `$CC` first (cc 1.14.0 `src/lib.rs:4596`); if it is unset the
+fallback is plain `cc` (`:4578`, `:4590`), and clang is only chosen automatically under
+`prefer_clang()` or LTO (`:4585`). The `("CC", "gcc", "cc", "clang")` tuple at `:4575` is a list of
+names, not a search order. On this box the unset case lands on ccache and therefore on gcc, which is
+why `CC` has to be set rather than left alone. skia-bindings prefers `CLANGCC` over `CC` specifically
+because `CC` is often gcc (`skia-bindings-0.157.0/build_support/skia/config.rs:43-50`), and its own
+default is clang, so Skia was already on clang before this change. `SKIA_GN_ARGS` and
+`BINDGEN_EXTRA_CLANG_ARGS` point at `/usr/include/c++/16`, the newest libstdc++ header set on this
+board.
+
+Setting `CC`/`CXX` changes the fingerprint of every build script in the graph. The cold log recorded
+80 `build_script_build` compiles (`build_script_misses=80`), so that is the size of the invalidation.
+The first build under this environment is a full rebuild; the cost is paid once and the owner has
+ruled it acceptable against the no-gcc goal.
 
 Verify wild really ran, rather than assuming it:
 
 ```sh
-readelf -p .comment target/release/wgpu_points_cube
+readelf -p .comment "$CARGO_TARGET_DIR/release/wgpu_points_cube"
 ```
 
-It should mention Wild. Absent that, the build quietly fell back to bfd.
+with `CARGO_TARGET_DIR=/mnt/rust-ramdisk/target`. It should mention Wild. Absent that, the build
+quietly fell back to bfd.
 
-**This has not been verified yet.** The commands so far were `mitts check`, which type-checks and
-never links, so no ELF binary has been produced and nothing has passed through wild at all. The
-`.comment` check is a gate still to be run, and the claim above is the expectation, not a result. Do
-not treat the port as linker-verified until that output exists.
+**This has not been verified for this project yet.** The commands run so far were `mitts check`,
+which type-checks and never links, so no ELF binary has been produced and nothing has passed through
+wild at all. The `.comment` check is a gate still to be run, and the sentence above is the
+expectation, not a result. Do not treat the port as linker-verified until that output exists.
 
 **No global linker entry.** `~/.cargo/config.toml` deliberately has no `linker` key. Adding one
-machine-wide would break `mitts build --linker=...` for every other project. Linker selection is
-per-project, in this project's `.cargo/config.toml`.
+machine-wide would break `mitts build --linker=...` for every other project. Selection of both the
+linker and the forced `CC`/`CXX`/`CLANGCC`/`CLANGCXX` is per-project, in this project's
+`.cargo/config.toml`.
 
 **Precedence trap.** A `RUSTFLAGS` in the environment *replaces* the `rustflags` array in any
 `.cargo/config.toml`; the two do not merge. Since `titan-build-env.sh` exports `RUSTFLAGS` (it must,
@@ -222,14 +271,16 @@ working tree. `--all` was run once with `--check` here, which is read-only, and
 This project builds and tests the native `riscv64gc-unknown-linux-gnu` target only. The upstream
 example was written as a web-first demo and carries a `rust/index.html` plus wasm-gated code and
 dependencies; those are kept so the file layout matches upstream and the wasm path can be revived,
-but they are not built, not tested, and not supported here. There is no `wasm32-unknown-unknown`
-target installed, and nothing in the CI-ish command list below targets it.
+but they are not built, not tested, and not supported here. Note that `wasm32-unknown-unknown` *is*
+installed on the active nightly toolchain (`rustup target list --installed`), so this exclusion is a
+deliberate policy enforced by which commands are run, not something the toolchain prevents. Nothing
+in the command list below targets it.
 
 ## Ramdisk recipe
 
-Building on tmpfs and keeping the cache on NVMe, which is much faster on this board. Two different
-ramdisk recipes exist on this machine and they must not be mixed; this is the *binary* one. The
-container recipe (`/mnt/podman-ram`) is unrelated to Rust builds.
+Building on tmpfs and keeping the cache on NVMe, which is much faster on this board. `/mnt` on this
+machine also holds `ffmpeg-ram`, `titan-nvme` and `titan-usb`; none of those are the Rust build
+location, so do not redirect `CARGO_TARGET_DIR` at one of them by analogy.
 
 ```sh
 sudo mount -t tmpfs -o size=32G,noatime tmpfs /mnt/rust-ramdisk
@@ -249,10 +300,10 @@ export TMPDIR=/mnt/rust-ramdisk/tmp
 throwaway and never put a source, report, or handoff inside it.
 
 **Do not unmount it as cleanup.** The mount stays up for the whole project, through every build and
-test iteration, the commit, and the push, until the owner explicitly says to bring the
-MilkvMotorWerks team down. A cold build of this graph is 529 units and takes over half an hour, so
-tearing the mount down early makes any follow-up fix expensive. Copying a finished binary out to the
-project's own `target/` is an optional archival step, not a reason to unmount.
+test iteration, the commit, and the push. A cold build of this graph is 529 units and took 42m55s
+under the previous `-C linker=cc` configuration, so tearing the mount down early makes any follow-up
+fix expensive. Copying a finished binary out to the project's own `target/` is an optional archival
+step, not a reason to unmount.
 
 **The mitts cache stays on NVMe.** Leave `MITTS_CACHE_DIR` unset so it keeps its default of
 `~/.cache/mitts`. That cache holds the from-source Skia build, which is expensive to reproduce;
@@ -260,10 +311,10 @@ putting it on tmpfs means paying for it again after every reboot.
 
 One caveat found by watching a real `-v` run: mitts stages individual crate compiles under
 `~/.cache/mitts/cas/tmp` rather than under `CARGO_TARGET_DIR`, so the ramdisk mainly helps the
-final artifact directory and `TMPDIR`. The cache-on-NVMe rule still matters more. Measured during
-the first verbose check, `/mnt/rust-ramdisk/target` held about 29 MB while `~/.cache/mitts` grew to
-about 42 GB, so nearly all build I/O goes to the NVMe-backed cache. The ramdisk is not doing most of
-the work on this board the way it would under plain cargo.
+final artifact directory and `TMPDIR`. The cache-on-NVMe rule still matters more. Measured after the
+first verbose check, `~/.cache/mitts` had grown to about 42 GB, so nearly all build I/O goes to the
+NVMe-backed cache. The ramdisk is not doing most of the work on this board the way it would under
+plain cargo.
 
 ## Skia
 
