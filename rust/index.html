@@ -13,7 +13,10 @@
   </div>
   <canvas id="canvas" unselectable="on" data-slint-auto-resize-to-preferred="true"></canvas>
   <script type="module">
-    import init from './pkg/wgpu_points_cube_lib.js';
+    // Native-only port: nothing here is built. Kept as the upstream web harness, with the module
+    // path updated to the renamed lib crate so a future wasm build would not point at a target
+    // that no longer exists.
+    import init from './pkg/rs_dma_wgpu_points_cube_lib.js';
     init().finally(() => {
       document.getElementById("spinner").remove();
     });

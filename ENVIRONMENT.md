@@ -30,7 +30,7 @@ come from the older `-C linker=cc` cold check are labelled as such where they ap
 | Vulkan driver | `RADV TONGA` (Mesa) |
 | Vulkan version | `1.4.354` |
 | Mesa | 26.2.0 |
-| PCI device id | `0x6939` |
+| PCI device id | `0x6939` (vendor `0x1002`, AMD) |
 | `maxPushConstantsSize` | **256** |
 | GL renderer | Mesa 26.2.0 (Compatibility Profile) |
 | Render node | `/dev/dri/renderD128` |
@@ -44,10 +44,12 @@ RADV, so `/dev/dri/renderD128` must be accessible.
 runtime budget, not the API, was the thing in doubt.
 
 `vulkaninfo` lists **two** devices on this machine: `RADV TONGA` and `llvmpipe (LLVM 22.1.8, 128
-bits)`. Both report `maxPushConstantsSize = 256`, so the software rasteriser cannot be ruled out by
-limits alone. Which one wgpu picks is decided inside Slint's backend, so the app prints
-`device.adapter_info()` at startup rather than assuming. A successful run on llvmpipe would not
-be evidence about RADV.
+bits)`. The ids distinguish them: the card is `vendorID 0x1002 / deviceID 0x6939`, llvmpipe is
+`vendorID 0x10005 / deviceID 0x0000`. Both report `maxPushConstantsSize = 256`, so the software
+rasteriser cannot be ruled out by limits alone. Which one wgpu picks is decided inside Slint's backend,
+so the app prints `device.adapter_info()` at startup rather than assuming, and the readback self-check
+labels its verdict with the device it ran on. A successful run on llvmpipe would not be evidence about
+RADV.
 
 On this box the node is `crw-rw-rw-` (world read/write), and the build user is **not** in the
 `render` group. So access works here without group membership, and adding the group is not required.
@@ -185,8 +187,8 @@ directory holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix. That is w
 `.cargo/config.toml` does.
 
 What the config *replaced*, measured rather than assumed: in the first cold check every rustc
-invocation carried `-C linker=cc` (609 of them, counting the exact string in the `-v` log; a looser
-`grep -c` for `linker=cc` gives 613 lines, so the pattern matters when reproducing it), and plain
+invocation carried `-C linker=cc` (609 of them, counting the exact string in the `-v` log; matching
+lines instead of occurrences gives 613, so the pattern matters when reproducing it), and plain
 `cc` on this box is `/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. That was gcc
 driving the link. The project now sets `linker = "clang"`, on the project owner's instruction to use
 clang and clang++ everywhere including Skia, with rebuild cost explicitly ruled out as a reason to
@@ -266,7 +268,7 @@ under a new profile to be close to a full rebuild.
 Verify wild really ran, rather than assuming it:
 
 ```sh
-readelf -p .comment "$CARGO_TARGET_DIR/release/wgpu_points_cube"
+readelf -p .comment "$CARGO_TARGET_DIR/release/rs-dma-wgpu-points-cube"
 ```
 
 with `CARGO_TARGET_DIR=/mnt/rust-ramdisk/target`. It should mention Wild. Absent that, the build

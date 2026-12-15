@@ -30,6 +30,15 @@ struct PushConstants {
 /// limit cannot drift apart. Immediates replaced push constants in wgpu 30.
 const IMMEDIATE_SIZE: u32 = size_of::<PushConstants>() as u32;
 
+/// One frame's worth of input to the renderer, grouped so `render` stays under clippy's argument
+/// limit and the call site cannot transpose the two triples.
+struct FrameParams {
+    light: [f32; 3],
+    rotation: [f32; 3],
+    width: u32,
+    height: u32,
+}
+
 impl DemoRenderer {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         // Runtime proof of which GPU Slint's backend actually selected and whether the immediate
@@ -121,17 +130,15 @@ impl DemoRenderer {
         })
     }
 
-    fn render(
-        &mut self,
-        light_red: f32,
-        light_green: f32,
-        light_blue: f32,
-        rot_x: f32,
-        rot_y: f32,
-        rot_z: f32,
-        width: u32,
-        height: u32,
-    ) -> wgpu::Texture {
+    fn render(&mut self, params: &FrameParams) -> wgpu::Texture {
+        let (width, height) = (params.width, params.height);
+        // create_texture is infallible in wgpu 30, but a zero extent is rejected by wgpu-core and
+        // surfaces through the uncaptured-error handler as a panic. A layout pass can report zero
+        // (minimised window, or a zero scale factor), so skip the frame instead of crashing it.
+        if width == 0 || height == 0 {
+            return self.next_texture.clone();
+        }
+
         if self.next_texture.size().width != width || self.next_texture.size().height != height {
             let mut new_texture = Self::create_texture(&self.device, width, height);
             std::mem::swap(&mut self.next_texture, &mut new_texture);
@@ -139,8 +146,8 @@ impl DemoRenderer {
 
         let elapsed: f32 = self.start_time.elapsed().as_millis() as f32 / 500.;
         let immediates = PushConstants {
-            light_color_and_time: [light_red, light_green, light_blue, elapsed],
-            rotation: [rot_x, rot_y, rot_z, 0.0],
+            light_color_and_time: [params.light[0], params.light[1], params.light[2], elapsed],
+            rotation: [params.rotation[0], params.rotation[1], params.rotation[2], 0.0],
         };
 
         let mut encoder =
@@ -182,6 +189,223 @@ impl DemoRenderer {
     }
 }
 
+/// On-GPU proof that the immediate range actually reaches the shader.
+///
+/// Screen capture is unreachable on this compositor (grim needs the screencopy protocol, which
+/// GNOME Shell 51.beta does not advertise; the Shell's D-Bus Screenshot method returns
+/// AccessDenied; there is no portal), so a rendered pixel has to come back off the device
+/// instead. Three passes render the same geometry with different immediates. If the driver accepted
+/// the immediate range but never delivered it to the shader, the readbacks would be byte identical,
+/// which is exactly the failure mode this rules out.
+///
+/// Both halves of the range are varied: `rotation` moves the cube corners, and after the shader
+/// multiplies by `light_color_and_time` it changes fragment colour too. Varying each field in turn
+/// means a regression in either direction is caught.
+///
+/// Runs from RenderingSetup on the device Slint already created. That shape is deliberate: wgpu 30
+/// has no synchronous map, only `map_async`, and `Instance::request_adapter` is async, so a
+/// `#[test]` would need an executor. On an existing device, `Device::poll` with a timed `Wait` is
+/// enough and adds no dependency. Native only, because the blocking poll and the channel have no
+/// web equivalent.
+#[cfg(not(target_arch = "wasm32"))]
+fn selfcheck_immediates(device: &wgpu::Device, queue: &wgpu::Queue) {
+    const SIDE: u32 = 16;
+
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("selfcheck"),
+        source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shader.wgsl"))),
+    });
+    // Re-declaring the same immediate size also re-validates the layout on the real device, which
+    // is the code path this port changed.
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("selfcheck"),
+        bind_group_layouts: &[],
+        immediate_size: IMMEDIATE_SIZE,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("selfcheck"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("selfcheck"),
+        size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+    // A 32bpp copy has to pad each row to COPY_BYTES_PER_ROW_ALIGNMENT.
+    let bytes_per_row = (SIDE * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let readback_len = (bytes_per_row * SIDE) as usize;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("selfcheck-readback"),
+        size: readback_len as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
+    let read_one = |immediates: &PushConstants| -> Vec<u8> {
+        let mut encoder = device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("selfcheck") });
+        {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("selfcheck"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rpass.set_pipeline(&pipeline);
+            rpass.set_immediates(0, bytemuck::bytes_of(immediates));
+            // 6 vertices (two triangles) for 8 instances, matching the main renderer.
+            rpass.draw(0..6, 0..8);
+        }
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                aspect: wgpu::TextureAspect::All,
+                origin: wgpu::Origin3d::ZERO,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(SIDE),
+                },
+            },
+            wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+        );
+        queue.submit(Some(encoder.finish()));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.map_async(wgpu::MapMode::Read, 0..readback_len as u64, move |result| {
+            let _ = tx.send(result);
+        });
+        if device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .is_err()
+        {
+            eprintln!("SELFCHECK FAIL: device poll error");
+            return Vec::new();
+        }
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                eprintln!("SELFCHECK FAIL: map callback error: {e:?}");
+                return Vec::new();
+            }
+            Err(_) => {
+                eprintln!("SELFCHECK FAIL: map callback never fired");
+                return Vec::new();
+            }
+        }
+
+        let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+        {
+            // wgpu 30 returns a Result here; earlier versions handed back the view directly.
+            let mapped = readback
+                .get_mapped_range(0..readback_len as u64)
+                .expect("SELFCHECK FAIL: mapped range unavailable after a successful map");
+            for row in 0..SIDE {
+                let start = (row * bytes_per_row) as usize;
+                pixels.extend_from_slice(&mapped[start..start + (SIDE * 4) as usize]);
+            }
+            // BufferView must be dropped before unmap or wgpu panics.
+            drop(mapped);
+        }
+        readback.unmap();
+        pixels
+    };
+
+    let baseline = read_one(&PushConstants {
+        light_color_and_time: [1.0, 1.0, 1.0, 0.0],
+        rotation: [0.0, 0.0, 0.0, 0.0],
+    });
+    let rotated = read_one(&PushConstants {
+        light_color_and_time: [1.0, 1.0, 1.0, 0.0],
+        rotation: [0.9, 1.7, 2.5, 0.0],
+    });
+    let tinted = read_one(&PushConstants {
+        light_color_and_time: [0.2, 0.5, 0.9, 0.0],
+        rotation: [0.0, 0.0, 0.0, 0.0],
+    });
+
+    let adapter = device.adapter_info();
+    if baseline.is_empty() || rotated.is_empty() || tinted.is_empty() {
+        eprintln!("SELFCHECK FAIL: readback produced no data on {}", adapter.name);
+        return;
+    }
+
+    let lit = baseline.iter().any(|&b| b != 0);
+    // This board exposes llvmpipe as a second Vulkan device (vendorID 0x10005, deviceID 0x0000,
+    // name "llvmpipe (LLVM 22.1.8, 128 bits)"; the GPU is 0x1002:0x6939), and a pass there would say
+    // nothing about RADV. Label which device produced the verdict instead of leaving the reader to
+    // infer it from the name. The id match is the reliable part; the name tests are belt and braces
+    // for other software drivers.
+    let software = (adapter.vendor, adapter.device) == (0x10005, 0x0000)
+        || matches!(adapter.device_type, wgpu::DeviceType::Cpu)
+        || adapter.name.to_lowercase().contains("llvmpipe")
+        || adapter.name.to_lowercase().contains("software");
+    let kind = if software { "SOFTWARE rasteriser" } else { "hardware" };
+    let diff = |a: &[u8], b: &[u8]| a.iter().zip(b.iter()).filter(|(x, y)| x != y).count();
+    let by_rotation = diff(&baseline, &rotated);
+    let by_light = diff(&baseline, &tinted);
+
+    if lit && by_rotation > 0 && by_light > 0 {
+        eprintln!(
+            "SELFCHECK PASS ({kind}): on {} (backend {:?}) the {}-byte immediate range reached the shader; \
+             rotation changed {by_rotation} bytes, light colour changed {by_light} bytes",
+            adapter.name, adapter.backend, IMMEDIATE_SIZE
+        );
+    } else {
+        eprintln!(
+            "SELFCHECK FAIL ({kind}): on {} (backend {:?}) drew_anything={lit} \
+             bytes_changed_by_rotation={by_rotation} bytes_changed_by_light={by_light}; \
+             unchanged output means the immediate range never reached the shader",
+            adapter.name, adapter.backend
+        );
+    }
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen(start))]
 pub fn main() -> Result<(), slint::PlatformError> {
     let mut wgpu_settings = WGPUSettings::default();
@@ -204,23 +428,39 @@ pub fn main() -> Result<(), slint::PlatformError> {
             slint::RenderingState::RenderingSetup => {
                 match graphics_api {
                     slint::GraphicsAPI::WGPU30 { device, queue, .. } => {
-                        underlay = Some(DemoRenderer::new(device, queue));
+                        let renderer = DemoRenderer::new(device, queue);
+                        // Opt-in, on-device proof that the immediate range reaches the shader. Screen
+                        // capture is unavailable on this compositor, so pixels have to come back off
+                        // the GPU. See docs-sam/gpu-readback-selfcheck-sam.md. The cfg matches the
+                        // one on the function: the blocking poll and the std channel do not exist
+                        // on the web target, and this closure is compiled for it too.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if std::env::var("RS_DMA_SELFCHECK").is_ok() {
+                            selfcheck_immediates(device, queue);
+                        }
+                        underlay = Some(renderer);
                     }
-                    _ => return,
-                };
+                    // Slint can report a backend we did not ask for; nothing to do but leave the
+                    // underlay unset, which the BeforeRendering arm already tolerates.
+                    _ => {}
+                }
             }
             slint::RenderingState::BeforeRendering => {
                 if let (Some(underlay), Some(app)) = (underlay.as_mut(), app_weak.upgrade()) {
-                    let texture = underlay.render(
-                        app.get_selected_red(),
-                        app.get_selected_green(),
-                        app.get_selected_blue(),
-                        app.get_selected_rotation_x(),
-                        app.get_selected_rotation_y(),
-                        app.get_selected_rotation_z(),
-                        app.get_requested_texture_width() as u32,
-                        app.get_requested_texture_height() as u32,
-                    );
+                    let texture = underlay.render(&FrameParams {
+                        light: [
+                            app.get_selected_red(),
+                            app.get_selected_green(),
+                            app.get_selected_blue(),
+                        ],
+                        rotation: [
+                            app.get_selected_rotation_x(),
+                            app.get_selected_rotation_y(),
+                            app.get_selected_rotation_z(),
+                        ],
+                        width: app.get_requested_texture_width() as u32,
+                        height: app.get_requested_texture_height() as u32,
+                    });
                     app.set_texture(slint::Image::try_from(texture).unwrap());
                     app.window().request_redraw();
                 }
@@ -296,6 +536,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_immediate_field_is_read_by_the_shader() {
+        // Declaring a field and filling it is not the same as using it. light_color_and_time was
+        // inert for exactly that reason: the Rust side wrote three UI properties plus an elapsed
+        // timer into it and the fragment stage never read the struct, so the sliders changed
+        // nothing on screen and no compile error said so. Asserting on the source text is the only
+        // cheap way to keep that from coming back, since a field can be perfectly valid and dead.
+        let src = include_str!("shader.wgsl");
+        for field in ["light_color_and_time", "rotation"] {
+            // One occurrence is the struct declaration itself; anything past that is a read.
+            let uses = src.matches(&format!("pc.{field}")).count();
+            assert!(
+                uses > 0,
+                "PushConstants::{field} is declared and filled from Rust but never read via pc.{field}"
+            );
+        }
+        // Padding lanes are allowed to stay unread, but say which ones, so a new field cannot
+        // quietly join the inert set.
+        assert!(src.contains("pc.rotation.x"), "rotation is applied on all three axes");
+        assert!(src.contains("pc.rotation.y"));
+        assert!(src.contains("pc.rotation.z"));
+        assert!(
+            src.contains("pc.light_color_and_time.xyz"),
+            "light colour is applied to the fragment output"
+        );
+    }
     // One test function per process for anything that needs the testing backend, because
     // set_platform() claims a thread-local OnceCell and returns AlreadySet on the second call,
     // which init_no_event_loop() turns into a panic. With the default harness each test gets its

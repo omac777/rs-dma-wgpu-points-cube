@@ -87,21 +87,29 @@ The struct name was kept as `PushConstants` on both sides even though the mechan
 immediates. The test `immediate_range_matches_shader_struct` pins the Rust size, the WGSL address
 space, and the alignment multiple together, so a rename on one side shows up as a failure.
 
-### One immediate field is inert
+### Both immediate fields are live, and a test now guards that
 
-`light_color_and_time` is written every frame by `DemoRenderer::render` and read by nothing. The
-shader only touches `pc.rotation` (three components, at byte offsets 16..28), and `set_immediates`
-writes the full 0..32 range, so the required slots are a subset of what is written and the pass is
-valid. `out.color` comes from vertex position, not from the light colour.
+Upstream shipped `light_color_and_time` written every frame by `DemoRenderer::render` and read by
+nothing: its shader only touched `pc.rotation`, and `out.color` came from vertex position alone. That
+is legal (the required slots are a subset of the 0..32 range `set_immediates` writes) so it is not a
+compile error, but it does mean three UI properties plus the elapsed timer changed nothing on screen.
+It is inherited, not a port regression, and it is now fixed here rather than preserved:
 
-This is inherited, not a port regression: the upstream shader has the same unused field and the same
-`fs_main` that ignores it, so the behaviour is preserved deliberately rather than cleaned up.
+```wgsl
+@fragment
+fn fs_main(@location(0) color: vec3<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(color * pc.light_color_and_time.xyz, 1.0);
+}
+```
 
-It does matter for verification. Moving the sliders will visibly rotate the cube, but there is no UI
-control that can change the colour or time fields, so a screenshot proves the `rotation` half of the
-immediate range reaches the GPU and says nothing about the other half. It also means a hypothetical
-regression that dropped `light_color_and_time` from the struct would shrink `IMMEDIATE_SIZE` to 16 and
-still render correctly, so the size is pinned by the test rather than by observation.
+The reason to close it rather than leave it alone is verification. While the field was dead, no UI
+control could change it, so an on-screen check could only ever prove the `rotation` half of the
+immediate range reached the GPU. With both halves live, the readback self-check varies each field
+separately and asserts each one moves pixels, which is a much stronger claim about the driver.
+
+`every_immediate_field_is_read_by_the_shader` asserts on the WGSL source text, because a struct field
+can be perfectly valid and completely inert at the same time. A field added later and never read will
+fail that test instead of quietly doing nothing.
 
 ## Layout
 
@@ -112,7 +120,7 @@ Cargo.toml                 package manifest, at the root so mitts/cargo can be r
 rust/
   build.rs                 compiles ui/scene.slint
   main.rs                  thin binary entry point
-  wgpu_points_cube_lib.rs  renderer, entry point, and the headless tests
+  rs_dma_wgpu_points_cube_lib.rs  renderer, entry point, and the headless tests
   shader.wgsl              vertex + fragment, reads var<immediate>
   index.html               upstream web harness, kept but unused here
   README.md                upstream's original short readme
@@ -150,14 +158,14 @@ mitts -v check  --all-targets -j 8
 mitts -v test   --all-targets -j 8 -- --test-threads=1
 mitts -v clippy --all-targets -j 8
 mitts -v build  --release -j 8
-readelf -p .comment /mnt/rust-ramdisk/target/release/wgpu_points_cube   # expect "Wild"
+readelf -p .comment /mnt/rust-ramdisk/target/release/rs-dma-wgpu-points-cube   # expect "Wild"
 mitts fmt --check                                                        # no --all, see ENVIRONMENT.md
 ```
 
 Then run it under Wayland:
 
 ```sh
-/mnt/rust-ramdisk/target/release/wgpu_points_cube
+/mnt/rust-ramdisk/target/release/rs-dma-wgpu-points-cube
 ```
 
 It needs `/dev/dri/renderD128` and a Wayland session; the renderer is selected by

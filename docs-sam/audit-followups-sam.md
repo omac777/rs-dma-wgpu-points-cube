@@ -9,7 +9,7 @@ like a gate failure rather than a bad edit. Order of work is: let the gate finis
 
 ### 1. `light_color_and_time` is written and never read
 
-`rust/shader.wgsl:10` declares it, `rust/wgpu_points_cube_lib.rs:142` fills it with
+`rust/shader.wgsl:10` declares it, `rust/rs_dma_wgpu_points_cube_lib.rs:142` fills it with
 `(selected_red, selected_green, selected_blue, elapsed)`, and the shader body only reads
 `pc.rotation.x/y/z` (lines 65-67). Fragment colour is derived from vertex position alone
 (`out.color = (p + vec3<f32>(0.5))`, line 73, consumed at line 77). So three UI properties and the
@@ -34,7 +34,7 @@ either field moves pixels, so the check is not sensitive to `rotation` alone.
 
 ### 2. Zero texture extent panics (latent, inherited from upstream)
 
-`rust/wgpu_points_cube_lib.rs:135-138` passes `width`/`height` straight to `create_texture`, which is
+`rust/rs_dma_wgpu_points_cube_lib.rs:135-138` passes `width`/`height` straight to `create_texture`, which is
 infallible (`wgpu-30.0.2/src/api/device.rs:294`). wgpu-core rejects a zero extent
 (`wgpu-core-30.0.2/src/conv.rs:251`, `TextureDimensionError::Zero`) and routes the error to the
 default uncaptured handler, which panics (`wgpu-30.0.2/src/backend/wgpu_core.rs:692-695`).

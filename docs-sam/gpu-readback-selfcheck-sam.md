@@ -1,5 +1,9 @@
 # GPU readback self-check (design)
 
+**Status: implemented** as `selfcheck_immediates` in `rust/rs_dma_wgpu_points_cube_lib.rs`, called
+from the `RenderingSetup` arm behind `RS_DMA_SELFCHECK`. Not yet executed, which needs a release
+binary and a live Wayland session.
+
 ## Why not a #[test]
 wgpu 30 has no synchronous map: only BufferSlice::map_async (api/buffer.rs:392) and
 Buffer::map_async (:579), both callback based, and Instance::request_adapter is async.
@@ -8,7 +12,7 @@ zbus) but adding it as a dev-dependency changes the test target's fingerprint an
 the long clang rebuild in flight.
 
 ## Chosen design: in-app self-check on the device Slint already made
-Gated by env WGPU_POINTS_CUBE_SELFCHECK=1, run once inside RenderingSetup where
+Gated by env RS_DMA_SELFCHECK=1, run once inside RenderingSetup where
 device/queue are handed to us. No adapter request, therefore no async, therefore no
 dependency.
 
@@ -20,22 +24,28 @@ Steps:
 4. copy each texture to a MAP_READ | COPY_DST buffer, rows padded to
    COPY_BYTES_PER_ROW_ALIGNMENT = 256 (wgpu-types lib.rs:116)
 5. slice.map_async(Read, tx.send); device.poll(PollType::Wait{timeout:30s}); rx.recv
-6. get_mapped_range, compare
+6. get_mapped_range (returns a Result in wgpu 30, not a bare view), compare
 
-Expected, from shader.wgsl: out.color = p + 0.5 where p is the rotated corner.
-At rotation 0 corners are exactly +-0.5 so colour components land on 0.0 or 1.0, i.e.
-each drawn pixel is near 0x00 or 0xFF. Under the non-zero rotation the products of
-cos/sin move p off those values, so the two buffers must differ.
+Expected, from shader.wgsl: `out.color = p + 0.5` where p is the rotated corner, multiplied in the
+fragment stage by `pc.light_color_and_time.xyz`. At rotation 0 and unit light the corners are exactly
++-0.5 so colour components land on 0.0 or 1.0, i.e. each drawn pixel is near 0x00 or 0xFF. Under the
+non-zero rotation the products of cos/sin move p off those values, so those two buffers must differ.
+The third pass leaves rotation alone and drops the light to (0.2, 0.5, 0.9), which scales every
+channel, so it must differ from the baseline as well. Varying one field at a time is what makes the
+check sensitive to either half of the immediate range rather than only the one the shader happened to
+read first.
 
 Assertions, in order of what they prove:
 - device.limits().max_immediate_size >= 32 was accepted at device creation (Slint made
   the device with our required limits, so reaching here already proves it)
 - pipeline creation with immediate_size = IMMEDIATE_SIZE succeeds  => layout valid
 - draw + readback succeeds                                        => RADV executed it
-- buffers differ                                                  => the immediate VALUE
-  actually reached the shader and changed rasterisation. This is the load-bearing one:
-  a no-op immediate path would render both passes identically.
-- non-black pixels exist in both                                 => geometry drew at all
+- baseline vs rotated differ                                      => the rotation half of the
+  immediate VALUE reached the shader and moved rasterisation
+- baseline vs tinted differ                                       => the light half reached the
+  fragment stage too
+  These two are the load-bearing ones: a no-op immediate path would render every pass identically.
+- non-black pixels exist in the baseline                          => geometry drew at all
 
 ## Failure modes to report distinctly
 - adapter is llvmpipe  -> print it, still run, but label the result software

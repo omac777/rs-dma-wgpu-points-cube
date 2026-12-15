@@ -16,12 +16,12 @@ description = "Slint UI with a wgpu point-sprite cube rendered underneath, built
 
 [lib]
 crate-type = ["lib", "cdylib"]
-path = "rust/wgpu_points_cube_lib.rs"
-name = "wgpu_points_cube_lib"
+path = "rust/rs_dma_wgpu_points_cube_lib.rs"
+name = "rs_dma_wgpu_points_cube_lib"
 
 [[bin]]
 path = "rust/main.rs"
-name = "wgpu_points_cube"
+name = "rs-dma-wgpu-points-cube"
 
 [dependencies]
 # Slint is taken from the local source-built checkout, not from crates.io. The
@@ -33,7 +33,11 @@ slint = { path = "/home/fedora/slint/api/rs/slint", features = [
 bytemuck = { version = "1.25", features = ["derive"] }
 # The code names wgpu types through slint's re-export, but declaring it here keeps the
 # `wgsl` feature enabled and pins the version to the one slint 1.19.1 re-exports, so the
-# two cannot drift apart. Matches how slint's own wgpu_texture example is written.
+# two cannot drift apart. Upstream's wgpu_texture example instead pulls a renamed workspace
+# dependency (`wgpu-30 = { workspace = true, features = ["wgsl"] }`) and leaves default
+# features on; this repo has no workspace, so the version is stated directly. Narrowing the
+# features here is documentation of what our sources need rather than a build-time win:
+# FemtoVG enables the defaults elsewhere in the graph, so `cargo tree` shows the full set.
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

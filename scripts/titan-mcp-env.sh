@@ -30,8 +30,14 @@
 #                             ["renderer-software", "i-slint-backend-testing/mcp"]. The selector
 #                             then calls i_slint_backend_testing::mcp_server::init().
 #
-# In this mode the linker is selected through an explicit clang driver invocation rather than
-# the -B/-fuse-ld=wild pair, because RUSTFLAGS is replaced wholesale, not merged.
+# RUSTFLAGS set here REPLACES the rustflags key in .cargo/config.toml rather than merging with it,
+# so anything config.toml contributes through rustflags has to be repeated here. That is the -B flag
+# in particular: clang only accepts -fuse-ld=wild if it can find ld.wild, which lives in
+# ~/.cargo/bin. Measured three ways with a throwaway C file: PATH containing that directory works
+# without -B, PATH without it fails with "invalid linker name in argument '-fuse-ld=wild'", and -B
+# makes it work again with PATH missing the directory. This script does not touch PATH, and
+# sourcing titan-build-env.sh does not help because the assignment below discards the -B that script
+# appended, so it has to be restated here.
 
 # shellcheck source=/dev/null
 . "$(dirname "${BASH_SOURCE[0]:-$0}")/titan-build-env.sh"
@@ -39,7 +45,10 @@
 export RUST_MIN_STACK=16777216
 export SLINT_EMIT_DEBUG_INFO=1
 export SLINT_BACKEND=headless-skia
-export RUSTFLAGS="-C opt-level=1 -Z threads=1 -C linker=clang -C link-arg=-fuse-ld=wild"
+# No -C linker here on purpose. clang is selected by the `linker` key in .cargo/config.toml, which
+# is unaffected by RUSTFLAGS precedence, and repeating it in RUSTFLAGS only adds a reason for the
+# dependency units to be rebuilt.
+export RUSTFLAGS="-C opt-level=1 -Z threads=1 -C link-arg=-B$HOME/.cargo/bin -C link-arg=-fuse-ld=wild"
 
 # Keep MCP artefacts out of the workspace so they cannot slow later builds or be mistaken for
 # the shipped binary. Mitts' fast build lock scans the workspace root, and --target-dir does

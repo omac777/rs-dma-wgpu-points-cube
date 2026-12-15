@@ -7,7 +7,7 @@ struct VertexOut {
 };
 
 struct PushConstants {
-    light_color_and_time: vec4<f32>,
+    light_color_and_time: vec4<f32>, // rgb light colour, .w unused (elapsed time, see note below)
     rotation: vec4<f32>, // rot.x, rot.y, rot.z, padding
 };
 
@@ -76,5 +76,8 @@ fn vs_main(
 
 @fragment
 fn fs_main(@location(0) color: vec3<f32>) -> @location(0) vec4<f32> {
-    return vec4<f32>(color, 1.0);
+    // Multiply by the immediate's light colour so both halves of the immediate range affect the
+    // output. Without this, selected-red/green/blue and the elapsed timer are written by the Rust
+    // side and never read, and the fragment result depends on vertex position alone.
+    return vec4<f32>(color * pc.light_color_and_time.xyz, 1.0);
 }

@@ -61,7 +61,7 @@ RELEASE_RC=$LAST_RC
 
 # Prove wild is in the loop and that no gcc survived anywhere. Read the binary out of wherever it
 # landed: with CARGO_TARGET_DIR on the ramdisk it is there, not in ./target.
-BIN=$(find "$CARGO_TARGET_DIR"/release -maxdepth 1 -name wgpu_points_cube -type f 2>/dev/null | head -1)
+BIN=$(find "$CARGO_TARGET_DIR"/release -maxdepth 1 -name rs-dma-wgpu-points-cube -type f 2>/dev/null | head -1)
 if [ -n "${BIN:-}" ]; then
   say "--- linker proof: $BIN ($(stat -c %s "$BIN") bytes)"
   readelf -p .comment "$BIN" 2>/dev/null | head -8 | tee -a "$SUMMARY"
@@ -69,38 +69,60 @@ if [ -n "${BIN:-}" ]; then
   nsec=$(readelf -S "$BIN" 2>/dev/null | grep -cE "\.debug_|\.symtab")
   say "    debug/symtab sections: $nsec"
 
-  # Owner directive: no gcc anywhere. Assert it instead of assuming it.
+  # Owner directive: no gcc anywhere. Assert it, and fail closed: an empty grep must never read as
+  # a pass, because that is how a broken check looks identical to a clean one.
   if readelf -p .comment "$BIN" 2>/dev/null | grep -q "Linker: Wild"; then
     say "    WILD: confirmed in .comment"
+    WILD_RC=0
   else
-    say "    WILD: ABSENT from .comment -> the build fell back to another linker"
+    say "    WILD: VIOLATION, absent from .comment -> the build fell back to another linker"
+    WILD_RC=1
   fi
-  # clang does not add its own .comment entry: only the linker and the C runtime objects do. A
-  # measured clang+wild link shows "Linker: Wild 0.11.0" plus GCC lines inherited from the Fedora
-  # crt objects, and no clang line at all. So .comment can neither prove clang nor disprove gcc here.
-  # The authoritative record of the driver is rustc's own command line, checked below.
-  if readelf -p .comment "$BIN" 2>/dev/null | grep -q "Linker: Wild"; then
-    say "    WILD: confirmed in .comment"
+  # clang adds no .comment entry of its own, and the GCC lines there come from the Fedora crt
+  # objects that clang links unchanged, so .comment can neither prove clang nor disprove gcc. The
+  # authoritative record of the driver is rustc's own command line, which `mitts -v` prints.
+  REL_LOG=$SCRATCH/release-sam.log
+  if [ ! -s "$REL_LOG" ]; then
+    say "    NO-GCC: VIOLATION, $REL_LOG is missing or empty, so the driver is unverified"
+    NOGCC_RC=1
   else
-    say "    WILD: ABSENT from .comment -> the build fell back to another linker"
-  fi
-  # gcc still appears in .comment for the C runtime objects Fedora ships, so its presence there is
-  # not evidence of anything. The meaningful check is the driver rustc was told to use, taken from
-  # the release build's own verbose log.
-  drivers=$(grep -oE "\-C linker=[a-z+]*" "$SCRATCH/release-sam.log" 2>/dev/null | sort | uniq -c | tr '\n' ' ')
-  say "    rustc linker drivers in release build: ${drivers:-none seen}"
-  if echo "$drivers" | grep -qE "linker=cc\b|linker=gcc"; then
-    say "    NO-GCC: VIOLATION, a gcc-driver invocation is present"
-  else
-    say "    NO-GCC: clean in the link step"
+    clang_n=$(grep -oE -- '-C linker=clang' "$REL_LOG" | wc -l)
+    gcc_n=$(grep -oE -- '-C linker=(cc|gcc|g\+\+|x86_64.*gcc)' "$REL_LOG" | wc -l)
+    drivers=$(grep -oE -- '-C linker=[a-z+-]*' "$REL_LOG" | sort | uniq -c | tr '\n' ' ')
+    say "    rustc linker drivers in release build: ${drivers:-none seen}"
+    if [ "$gcc_n" -gt 0 ]; then
+      say "    NO-GCC: VIOLATION, $gcc_n gcc-driver invocation(s) present"
+      NOGCC_RC=1
+    elif [ "$clang_n" -eq 0 ]; then
+      say "    NO-GCC: VIOLATION, no -C linker=clang found, so clang was not proven to be the driver"
+      NOGCC_RC=1
+    else
+      say "    NO-GCC: clean, $clang_n -C linker=clang invocations, zero gcc/cc"
+      NOGCC_RC=0
+    fi
   fi
 else
   say "--- linker proof: NO BINARY FOUND under $CARGO_TARGET_DIR/release"
+  WILD_RC=1; NOGCC_RC=1
 fi
 
 # Any C/C++ compiled by a build script must also be clang, not gcc.
 cc_lines=$(grep -ohE "(^| )CC=[a-z+]+" "$SCRATCH/release-sam.log" "$SCRATCH/clippy-sam.log" 2>/dev/null | sort -u | tr '\n' ' ')
 say "    CC= values observed in build output: ${cc_lines:-none in -v output (needs -vv)}"
+if echo "$cc_lines" | grep -qE "CC=(gcc|g\+\+|cc)\b"; then
+  say "    CC: VIOLATION, a gcc-family CC reached a build script"
+  CC_RC=1
+else
+  CC_RC=0
+fi
+
+say "=== assertion summary: wild=$WILD_RC no-gcc=$NOGCC_RC cc=$CC_RC ==="
+if [ "${WILD_RC:-1}" -ne 0 ] || [ "${NOGCC_RC:-1}" -ne 0 ] || [ "${CC_RC:-1}" -ne 0 ]; then
+  say "GATES: LINKER ASSERTIONS FAILED"
+  echo "PIPELINE_COMPLETE test=$TEST_RC clippy=$CLIPPY_RC release=$RELEASE_RC assertions=FAILED"
+  exit 1
+fi
+say "GATES: all linker assertions passed"
 
 say "=== pipeline done $(date -Is): test=$TEST_RC clippy=$CLIPPY_RC release=$RELEASE_RC ==="
 echo "PIPELINE_COMPLETE test=$TEST_RC clippy=$CLIPPY_RC release=$RELEASE_RC"
