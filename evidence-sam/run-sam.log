@@ -1,0 +1,42 @@
+=== GPU runtime evidence 2026-12-15T16:47:36-05:00 ===
+binary      : /mnt/rust-ramdisk/target/release/rs-dma-wgpu-points-cube (42716264 bytes)
+toolchain   : rustc 1.102.0-nightly (fb83c26bd 2026-12-12)
+session     : wayland wayland-0 runtime=/run/user/1000
+render node : crw-rw-rw-. 1 fedora render 226, 128 Jul 24 20:00 /dev/dri/renderD128
+group       : fedora wheel input mock
+
+--- linker proof: readelf -p .comment ---
+
+String dump of section '.comment':
+  [     1]  GCC: (GNU) 16.2.1 20260819 (Red Hat 16.2.1-2)
+  [    2f]  GCC: (GNU) 16.1.1 20260703 (Red Hat 16.1.1-4)
+  [    5d]  rustc version 1.102.0-nightly (fb83c26bd 2026-12-12)
+  [    92]  Linker: Wild 0.11.0 (compatible with GNU linkers)
+
+
+--- debug info survived linking (mitts linker would have stripped it) ---
+sections: 7
+
+--- ELF architecture ---
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           RISC-V
+
+--- Vulkan device and features ---
+	apiVersion         = 1.4.354
+	deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+	deviceName         = AMD Radeon R9 380 Series (RADV TONGA)
+	driverID           = DRIVER_ID_MESA_RADV
+	apiVersion         = 1.4.354
+	deviceType         = PHYSICAL_DEVICE_TYPE_CPU
+	deviceName         = llvmpipe (LLVM 22.1.8, 128 bits)
+	driverID           = DRIVER_ID_MESA_LLVMPIPE
+--- launching app (self-check enabled) ---
+pid=326574
+still running after 2s: yes
+wgpu adapter: AMD Radeon R9 380 Series (RADV TONGA) vendor=0x1002 device=0x6939 type=DiscreteGpu driver=radv Mesa 26.2.0 backend=Vulkan (32 requested immediate bytes)
+SELFCHECK PASS (hardware): on AMD Radeon R9 380 Series (RADV TONGA) (backend Vulkan) the 32-byte immediate range reached the shader; rotation changed 10 bytes, light colour changed 8 bytes
+renderD fds open: 1
+terminated cleanly
+--- app stdout/stderr ---
+wgpu adapter: AMD Radeon R9 380 Series (RADV TONGA) vendor=0x1002 device=0x6939 type=DiscreteGpu driver=radv Mesa 26.2.0 backend=Vulkan (32 requested immediate bytes)
+SELFCHECK PASS (hardware): on AMD Radeon R9 380 Series (RADV TONGA) (backend Vulkan) the 32-byte immediate range reached the shader; rotation changed 10 bytes, light colour changed 8 bytes

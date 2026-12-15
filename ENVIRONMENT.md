@@ -67,7 +67,8 @@ mode is the thing to check if a run ever fails to open the device.
 | rustup toolchains installed | `stable`, `nightly`, `nightly-2026-11-21`, `nightly-2026-11-20`, `nightly-2026-11-19`, `nightly-2026-08-02`, `nightly-2026-04-16`, `nightly-2025-12-11`, `1.98.0`, `1.97.0`, `1.95.0` (11 total) | `nightly` is the newest |
 | Slint | `v1.19.1`, HEAD `5d235f5fbf`, at `/home/fedora/slint` | path dependency, not crates.io |
 | wgpu | `30.0.2` (`wgpu-types` `30.0.2`) | see `Cargo.lock` |
-| mitts | `0.5.23 (7924bb7599f7d21ebe9ae4707b6e9b6a158c02c9)` | build system |
+| mitts | `0.5.23 (7924bb7599f7d21ebe9ae4707b6e9b6a158c02c9)` | build system, installed at `~/.cargo/bin/mitts` |
+| mitts, patched | `0.5.23 (0376616d9e24bce871a21ea01ac16b0617d4b5e1)` | local build at `/home/fedora/mitts/target/release/mitts`, fixes the `digest_path_recursive` symlink cycle, see below |
 | wild | `Wild 0.11.0 (compatible with GNU linkers)` | at `/home/fedora/.cargo/bin/wild` |
 | clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | C, C++ and linker driver, forced in config; 447/447 rustc invocations so far |
 | gcc | `16.2.1 20260819 (Red Hat 16.2.1-2)` | reachable as `cc` via ccache; was the link driver up to commit 9a7d615, now only supplies the crt objects |
@@ -184,33 +185,110 @@ stated rather than left to habit. `scripts/run-mitts-verbose-sam.sh` removes the
 subcommand as its first argument, adds `-v` itself, and exits 2 on a caller that passes a flag where
 the subcommand belongs.
 
-### Telling a slow mitts from a stuck one
+### Telling a slow mitts from a stuck one, and what actually stalled this project
 
-Two runs on this board were interrupted while looking hung and neither was. Mitts has a long phase
-between "planned the DAG" and "started rustc" where it computes action keys and restores cache hits,
-and on this graph that phase is the slow part. Observed 2026-12-15, `test` stage, ~19 minutes in:
+An earlier version of this section said two runs had been interrupted while looking hung and neither
+was. That was wrong, and the correction matters more than the original advice. One of those runs was a
+real bug: a non-terminating directory walk in mitts itself.
+
+**The defect.** Fedora riscv64 ships a self-referential symlink:
+
+```sh
+readlink /usr/lib64/lp64d    # -> .
+```
+
+`yeslogic-fontconfig-sys` 6.0.2 emits `cargo:rerun-if-changed=/usr/lib64` from its pkg-config link
+path, and mitts hashes build-script rerun paths with `Sha256::digest_path_recursive` in
+`src/core/hash.rs`. That function recursed on `Path::is_dir()`, which follows symlinks, with no guard
+against a link pointing back at one of its own ancestors. So the walk descended
+`/usr/lib64/lp64d/lp64d/.../libfoo.so` forever, bounded only by `PATH_MAX`. Confirmed three ways:
+`strace` showed opens at three or more `lp64d` levels, `gdb` put the thread in
+`digest_file <- digest_path_recursive <- execute_build_script_with_key`, and recursion depth grew from
+17 to 34 over the observation window. The same code is present upstream as of 0.5.26.
+
+**Signature that separates it from mere slowness.** `rchar` climbs far past the size of the input
+tree. A single pass over `/usr/lib64` is about 4.7 GB, so any run whose `rchar` passes roughly that
+while `read_bytes` stays near a couple of MB and no `rustc` appears is re-reading the same page cache.
+One run reached 175 GB. The log froze at exactly 34,187 bytes across three separate attempts, which is
+the tell: a slow run drifts forward, a cyclic walk stops at the same byte offset every time because it
+never leaves that one unit.
+
+**Fix and how to gate against it.** Patched in `/home/fedora/mitts`, branch
+`fix/digest-path-recursive-symlink-cycle`, commit `0376616`. It keeps a stack of canonical paths for
+the directories on the current descent and skips one that is already an ancestor. An ancestor stack,
+not a global visited set, so a directory legitimately reachable by two non-cyclic paths still gets
+hashed and existing cache keys stay valid. Verified with `mitts test -v --lib -j 8 -- core::hash
+--test-threads=1`: 6 passed, 3 of them new regression tests. To run the gates against a locally built
+mitts without touching `~/.cargo/bin/mitts`:
+
+```sh
+MITTS=/home/fedora/mitts/target/release/mitts scripts/run-gates-sam.sh
+```
+
+Both gate scripts honour `MITTS` and print the resolved tool and version at the top of the summary,
+because `PATH` alone is not enough: `run-gates-sam.sh` re-exports `$HOME/.cargo/bin` in front, which
+silently discards a caller's PATH prefix. Confirm the running binary by exe, not by assumption:
+
+```sh
+readlink -f /proc/$(pgrep -x mitts | head -1)/exe
+```
+
+**Genuine slowness, for contrast.** Mitts still has a long phase between "planned the DAG" and
+"started rustc" where it computes action keys and restores cache hits. Observed 2026-12-15, `test`
+stage, about 19 minutes in, on a healthy run:
 
 - 513 of 529 units resolved as `Fresh ... (restored from the cache)`, so almost nothing needed
   compiling, yet only 1 `Running` line had appeared.
 - One thread at 99.2% CPU, the other 9 sleeping. Single-threaded work, so `-j 8` does not help it.
 - `rchar` growing at roughly 95 MB/s while `read_bytes` stayed at 1.7 MB total: the bytes come from
-  the page cache, not the NVMe. It had read about 114 GB by then.
+  the page cache, not the NVMe.
 - `wchar` flat at zero and `/mnt/rust-ramdisk/target` with no file newer than 3 minutes, i.e. still
   restoring into the shared cache rather than writing the target dir.
 - `~/.cache/mitts/ac` at 13,870 entries and `cas/tmp/deps-<pid>-1-*` holding 70,734 staged paths.
 
-The reading is that per-unit work scales with the dependency graph, and the path dependency on
-`/home/fedora/slint` is what makes this graph expensive: that tree is 11 GB across 19,761 files, plus
-4.6 GB of registry sources. What makes it *look* hung is that stdout is block-buffered when
-redirected to a file, so a `-v` log can sit at a fixed size for many minutes while real progress
-happens. Judge liveness by `rchar`, per-thread CPU and the cache directories, not by the log size.
+Per-unit work scales with the dependency graph, and the path dependency on `/home/fedora/slint` is
+what makes this graph expensive: that tree is 11 GB across 19,761 files, though about 11 GB of that is
+its own `target/` dir, which is build output rather than input. What makes slowness *look* hung is
+that stdout is block-buffered when redirected to a file, so a `-v` log can sit at a fixed size for
+many minutes while real progress happens. Judge liveness by whether the log advances at all across a
+few minutes, by `wchar`, and by new files in the target dir. Use `rchar` as the cyclic-walk detector:
+input-tree-sized is normal, several times that with zero `wchar` is the bug.
 
 Consequence for the gate loop: `RUSTFLAGS` and other tracked env changed between the older
 `-C linker=cc` runs and the clang ones, which invalidates action keys and forces this phase to redo
 its work. A mid-run `kill` prevents mitts from finishing its memo and index writes, so an interrupted
-run pays the cost again next time. Let the pipeline reach its own exit.
+run pays the cost again next time, and it can also leave a stale fingerprint behind. Let the pipeline
+reach its own exit.
 
 ## The wild linker
+
+### A verbose log shows the mitts binary as `-C linker=...`; that is not the mitts linker
+
+In a `-v` log from a linked stage, four units of this package (lib, bin, and the two test
+harnesses) read `-C linker=/home/fedora/mitts/target/release/mitts` instead of `-C linker=clang`, while
+their 22 dependency units read `-C linker=clang`. That looks like the forbidden mitts linker was
+selected. It was not. It is mitts' own link-timing pass-through wrapper
+(`src/adapter/rust/link_timing.rs`): when link timing is on and the configured driver is a wrappable
+C/C++ driver, mitts substitutes itself for the linker, records the real driver in
+`MITTS_LINK_TIMING_LINKER` (`REAL_LINKER_ENV`), and re-execs that driver to do the actual link. The
+`configured` value it stores is exactly what `.cargo/config.toml` set, here `clang`, and
+`unit_watch::rerunnable_command` prints the real driver back when it shows a re-runnable command line.
+
+Two reasons this is not evidence of a violation, and one reason it is still worth reading carefully:
+
+- The `.comment` section is the authoritative record, and it says wild. All three linked artifacts
+  contain `Linker: Wild 0.11.0 (compatible with GNU linkers)`:
+  `deps/rs-dma-wgpu-points-cube-rs_dma_wgpu_points_cube_unit_test`,
+  `deps/rs-dma-wgpu-points-cube-rs_dma_wgpu_points_cube_bin_test`, and `librs_dma_wgpu_points_cube_lib.so`.
+  Those are under `$CARGO_TARGET_DIR/debug`, which is `/mnt/rust-ramdisk/target`, not `./target`.
+- The `gcc`-pattern test in `scripts/linker-proof-sam.sh` greps for `-C linker=(cc|gcc|g\+\+)`, so a
+  mitts wrapper path does not match it and cannot produce a false positive. But the same grep also
+  cannot see a *real* mitts-linker selection, which would appear as exactly this string. So do not
+  treat "no cc|gcc|g++ found" as proof on its own: confirm wild in `.comment`, and confirm the driver
+  with `-fuse-ld=wild`, which is present 26 times across the two dev-profile logs.
+
+If link timing is unwanted, the wrapper goes away by disabling that feature rather than by changing
+`linker`; the configured driver is preserved through it either way.
 
 Use `wild`. Do not use the mitts linker.
 

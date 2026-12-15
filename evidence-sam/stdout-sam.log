@@ -1,0 +1,2 @@
+wgpu adapter: AMD Radeon R9 380 Series (RADV TONGA) vendor=0x1002 device=0x6939 type=DiscreteGpu driver=radv Mesa 26.2.0 backend=Vulkan (32 requested immediate bytes)
+SELFCHECK PASS (hardware): on AMD Radeon R9 380 Series (RADV TONGA) (backend Vulkan) the 32-byte immediate range reached the shader; rotation changed 10 bytes, light colour changed 8 bytes

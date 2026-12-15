@@ -192,22 +192,75 @@ after it, so the placement cannot be got wrong from the outside.
 
 The unit tests are written to be headless and to need no GPU. They run on `i-slint-backend-testing`.
 
-**Status: not yet executed.** A `check` run type-checks test code but never links or runs it, and the
-two completed runs so far were both `check`. The gate that actually executes them is
-`mitts test -v --all-targets -j 8 -- --test-threads=1` below, and it has not finished yet. What
-follows describes what each test asserts, not a passing result.
+They have now been executed. An earlier note here said they had not, because the two runs to that point
+were both `check`, which type-checks test code but never links or runs it. The gate that runs them is
+`mitts test -v --all-targets -j 8 -- --test-threads=1`, and it passed:
 
-Results get filled into this table from the actual log, never from expectation. Until a row has a
-number in it the gate did not run or did not finish.
+```text
+test tests::every_immediate_field_is_read_by_the_shader ... ok
+test tests::headless_backend_ui_contract ... ok
+test tests::immediate_range_matches_shader_struct ... ok
+test tests::shader_declares_immediate_not_push_constant ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+4 passed, 0 failed, 0 ignored across 2 test binaries in 129.06 s, so nothing was silently skipped.
+That was the first end-to-end `test` run for this port.
+
+Results below are filled from the actual logs, never from expectation. Every row is from a single
+pipeline run against the final source, with `MITTS` pointing at the patched mitts build so the walk
+that stalled earlier attempts was already fixed:
 
 | Gate | Command | Result | Evidence |
 |---|---|---|---|
-| test | `mitts test -v --all-targets -j 8 -- --test-threads=1` | _pending_ | `test-sam.log` |
-| clippy | `mitts clippy -v --all-targets -j 8` | _pending_ | `clippy-sam.log` |
-| release build | `mitts build -v --release -j 8` | _pending_ | `release-sam.log` |
-| wild linker | `readelf -p .comment` on the release binary | _pending_ | `linker-proof-sam.sh` |
-| no gcc | `-C linker=` across every stage log | _pending_ | `linker-proof-sam.sh` |
-| GPU self-check | `RS_DMA_SELFCHECK=1` under Wayland | _pending_ | `evidence-sam/run-sam.log` |
+| test | `mitts test -v --all-targets -j 8 -- --test-threads=1` | **pass**, 4 passed / 0 failed / 0 ignored, 2 binaries, 129.06 s | `test-sam.log` |
+| clippy | `mitts clippy -v --all-targets -j 8` | **pass**, 0 errors, 0 warnings, 4 linted / 525 cached, 104.22 s | `clippy-sam.log` |
+| release build | `mitts build -v --release -j 8` | **pass**, rc=0, 2 compiled / 524 cached, 211.46 s | `release-sam.log` |
+| wild linker | `readelf -p .comment` on the release binary | **pass**, `Linker: Wild 0.11.0 (compatible with GNU linkers)` | `linker-proof-sam.sh` |
+| no gcc | `-C linker=` across every stage log | **pass**, 0 `cc`/`gcc`/`g++` drivers; `ELF: ELF64 RISC-V`, 7 debug/symtab sections survived | `linker-proof-sam.sh` |
+| GPU self-check | `RS_DMA_SELFCHECK=1` under Wayland | **pass**, `SELFCHECK PASS (hardware)` on AMD Radeon R9 380 Series (RADV TONGA), backend Vulkan | `evidence-sam/run-sam.log` |
+
+The release binary is `/mnt/rust-ramdisk/target/release/rs-dma-wgpu-points-cube`, 42,716,264 bytes,
+whose `.comment` also records `rustc version 1.102.0-nightly (fb83c26bd 2026-12-12)`.
+
+### GPU self-check result
+
+This is the only gate that proves the wgpu path rather than the Rust type checker, because
+`Features::IMMEDIATES` is resolved at device-creation time and a green build can still fail the moment
+wgpu asks RADV for immediates. It passed:
+
+```text
+wgpu adapter: AMD Radeon R9 380 Series (RADV TONGA) vendor=0x1002 device=0x6939
+              type=DiscreteGpu driver=radv Mesa 26.2.0 backend=Vulkan (32 requested immediate bytes)
+SELFCHECK PASS (hardware): on AMD Radeon R9 380 Series (RADV TONGA) (backend Vulkan) the 32-byte
+              immediate range reached the shader; rotation changed 10 bytes, light colour changed 8 bytes
+```
+
+What that establishes, and what it does not: the process bound `renderD128` through RADV, so the
+adapter is the discrete GPU and not the `llvmpipe` CPU driver this board also exposes. Three renders
+with different immediates were read back off the GPU and compared byte-wise, and changing the rotation
+field moved 10 bytes while changing the light colour moved 8, so distinct ranges of the same
+32-byte block demonstrably reach the shader. Screen capture is unavailable here, so pixels came back
+through a readback buffer rather than a screenshot.
+
+The self-check exits as soon as it reports, because it runs once inside the `RenderingSetup` notifier.
+A short wall time is therefore not evidence of a skipped check: the `PASS` line is printed only by the
+comparison that actually ran, and the script treats `SELFCHECK PASS` as its completion signal rather
+than a timeout.
+
+An earlier pipeline run on the pre-lint-fix source took 238.45 s for test and 106.25 s for clippy and
+reported one clippy warning, `clippy::single_match` at the `graphics_api` match in the rendering
+notifier. That arm is now an `if let`; the fall-through behaviour is unchanged, because Slint can
+report a backend other than the one requested and an unset underlay is already tolerated by the
+`BeforeRendering` arm. The whole pipeline was then rerun so that every figure above describes the code
+in the tree, and the faster test and release times on the rerun are cache hits from the first pass,
+not a change in what was compiled.
+
+Both gate runs also reported the package's units as **impure**, for a reason worth recording:
+Slint's codegen emits `scene.rs` containing an `include_bytes!` with the absolute path to
+`assets/slint-logo-small-light.png`, and mitts flags an absolute path needle in `OUT_DIR`. It is
+harmless for this port (it disables cache sharing for those units, not correctness), but it does mean
+those units rebuild rather than restoring from cache.
 
 - `immediate_range_matches_shader_struct` — the 32-byte immediate range, its size derived from the
   struct, `IMMEDIATE_DATA_ALIGNMENT`, and struct size vs the two `vec4`s.

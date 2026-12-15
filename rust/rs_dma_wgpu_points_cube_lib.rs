@@ -426,23 +426,21 @@ pub fn main() -> Result<(), slint::PlatformError> {
     app.window()
         .set_rendering_notifier(move |state, graphics_api| match state {
             slint::RenderingState::RenderingSetup => {
-                match graphics_api {
-                    slint::GraphicsAPI::WGPU30 { device, queue, .. } => {
-                        let renderer = DemoRenderer::new(device, queue);
-                        // Opt-in, on-device proof that the immediate range reaches the shader. Screen
-                        // capture is unavailable on this compositor, so pixels have to come back off
-                        // the GPU. See docs-sam/gpu-readback-selfcheck-sam.md. The cfg matches the
-                        // one on the function: the blocking poll and the std channel do not exist
-                        // on the web target, and this closure is compiled for it too.
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if std::env::var("RS_DMA_SELFCHECK").is_ok() {
-                            selfcheck_immediates(device, queue);
-                        }
-                        underlay = Some(renderer);
+                // Deliberately not a `match` with a `_ => {}` arm: WGPU30 is the only variant this
+                // port asks for, and Slint can report a backend we did not request, in which case
+                // the underlay stays unset and the BeforeRendering arm already tolerates that.
+                if let slint::GraphicsAPI::WGPU30 { device, queue, .. } = graphics_api {
+                    let renderer = DemoRenderer::new(device, queue);
+                    // Opt-in, on-device proof that the immediate range reaches the shader. Screen
+                    // capture is unavailable on this compositor, so pixels have to come back off
+                    // the GPU. See docs-sam/gpu-readback-selfcheck-sam.md. The cfg matches the
+                    // one on the function: the blocking poll and the std channel do not exist
+                    // on the web target, and this closure is compiled for it too.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if std::env::var("RS_DMA_SELFCHECK").is_ok() {
+                        selfcheck_immediates(device, queue);
                     }
-                    // Slint can report a backend we did not ask for; nothing to do but leave the
-                    // underlay unset, which the BeforeRendering arm already tolerates.
-                    _ => {}
+                    underlay = Some(renderer);
                 }
             }
             slint::RenderingState::BeforeRendering => {
