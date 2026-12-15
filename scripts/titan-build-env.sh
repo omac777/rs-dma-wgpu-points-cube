@@ -34,6 +34,22 @@ export RUSTFLAGS="-C opt-level=1 -Z threads=1"
 
 # C/C++ toolchain: system clang is 22.1.8 (Fedora, target riscv64-redhat-linux-gnu) and
 # /usr/include/c++/16 is the newest libstdc++ header set on this board.
+#
+# clang is used everywhere, on the owner's standing instruction: as the C compiler for cc-rs build
+# scripts (CC/CXX), as the C++ compiler for Skia (CLANGCC/CLANGCXX), and as rustc's linker driver
+# (linker = "clang" in .cargo/config.toml).
+#
+# Note what each variable actually controls, because they are not interchangeable:
+#   CC / CXX        read by cc-rs (cc 1.14.0 src/lib.rs:4575 lists its candidate order as
+#                   gcc, cc, clang), so these drive every C/C++ build script in the graph.
+#   CLANGCC/CLANGCXX read by skia-bindings, which prefers them over CC/CXX precisely because CC may
+#                   be gcc (skia-bindings-0.157.0/build_support/skia/config.rs:43-50). Skia defaults
+#                   to clang anyway, so it was already on clang before this was set.
+# Setting CC/CXX changes the fingerprint of the ~240 build scripts in the dependency graph, so the
+# first build after this change is a full rebuild. That is paid once; the result is one consistent
+# toolchain for compile, link and Skia.
+export CC=clang
+export CXX=clang++
 export CLANGCC=clang
 export CLANGCXX=clang++
 
@@ -51,7 +67,8 @@ export MITTS_JOBS=8
 
 # Linker. Note that RUSTFLAGS overrides the `rustflags` key in .cargo/config.toml rather than
 # merging with it, so the wild arguments have to live here once RUSTFLAGS is set. The `linker`
-# key in .cargo/config.toml is separate and still applies.
+# key in .cargo/config.toml is separate and still applies, and it is what selects clang as the
+# driver; deliberately NOT put into RUSTFLAGS, so a link-time change cannot invalidate 529 units.
 export RUSTFLAGS="$RUSTFLAGS -C link-arg=-B$HOME/.cargo/bin -C link-arg=-fuse-ld=wild"
 
 case "$(uname -m)" in

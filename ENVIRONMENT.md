@@ -49,7 +49,8 @@ mode is the thing to check if a run ever fails to open the device.
 | wgpu | `30.0.2` (`wgpu-types` `30.0.2`) | see `Cargo.lock` |
 | mitts | `0.5.23 (7924bb7599f7d21ebe9ae4707b6e9b6a158c02c9)` | build system |
 | wild | `Wild 0.11.0 (compatible with GNU linkers)` | at `/home/fedora/.cargo/bin/wild` |
-| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | |
+| clang | `22.1.8 (Fedora 22.1.8-22.0.riscv64.fc45)` | C, C++ and linker driver, everywhere |
+| gcc | `16.2.1 20260819 (Red Hat 16.2.1-2)` | reachable as `cc` only via ccache; not used here |
 | libstdc++ headers | `/usr/include/c++/16` | needed by bindgen/Skia |
 | gn / ninja | `/usr/bin/gn`, `/usr/bin/ninja` | Skia build drivers |
 
@@ -147,15 +148,32 @@ wild is a linker, not a compiler driver, so it has to be reached through `cc`. `
 arguments rustc passes. Going through the C driver works: `-B` points the driver at the directory
 holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix. That is what `.cargo/config.toml` does.
 
-What that means in practice, measured from the verbose log rather than assumed: every rustc
-invocation carries `-C linker=cc` (609 of them in the cold check), and plain `cc` on this box is
-`/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. So **the linker driver is gcc via
-ccache, and wild is selected by `-fuse-ld=wild` underneath it**. clang is not involved in Rust
-linking here.
+What that means in practice, measured rather than assumed: in the first cold check every rustc
+invocation carried `-C linker=cc` (609 of them), and plain `cc` on this box is
+`/usr/lib64/ccache/cc`, i.e. ccache forwarding to GCC 16.2.1. That was gcc driving the link, which is
+not what is wanted. The project now sets `linker = "clang"` in `.cargo/config.toml`, on the owner's
+instruction to use clang and clang++ everywhere including Skia.
 
-clang's role is the C++ side: `CLANGCC=clang` / `CLANGCXX=clang++` are what Skia's gn/ninja build
-reads, and `SKIA_GN_ARGS` plus `BINDGEN_EXTRA_CLANG_ARGS` point at `/usr/include/c++/16`. That is
-how the latest clang headers get used, without pretending clang links the Rust binary.
+Verified that clang works as the driver with wild, before committing to it:
+
+```sh
+rustc t.rs -o t -C linker=clang -C link-arg=-B$HOME/.cargo/bin -C link-arg=-fuse-ld=wild
+readelf -p .comment t | grep -i wild
+#   Linker: Wild 0.11.0 (compatible with GNU linkers)
+```
+
+So rustc's `-Wl,...` arguments do reach wild correctly through clang; only `-C linker=wild` direct
+fails, because wild does not understand `-Wl,--as-needed`, `-nodefaultlibs` and friends.
+
+The C/C++ side is aligned the same way: `CC=clang` / `CXX=clang++` for cc-rs (whose candidate order
+in cc 1.14.0 `src/lib.rs:4575` is gcc, cc, clang, so it needs to be told), and `CLANGCC` / `CLANGCXX`
+for Skia. skia-bindings prefers `CLANGCC` over `CC` specifically because `CC` is often gcc
+(`skia-bindings-0.157.0/build_support/skia/config.rs:43-50`) and its own default is clang, so Skia was
+already on clang. `SKIA_GN_ARGS` and `BINDGEN_EXTRA_CLANG_ARGS` point at `/usr/include/c++/16`, the
+newest libstdc++ header set on this board.
+
+Setting `CC`/`CXX` changes the fingerprint of every build script in the graph, about 240 units, so the
+first build under this environment is a full rebuild. That cost is paid once.
 
 Verify wild really ran, rather than assuming it:
 

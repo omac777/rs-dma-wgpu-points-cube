@@ -2,20 +2,43 @@
 # ~/.cargo/config.toml, because that global config has no linker entry on purpose: the
 # `wild` line was removed so `mitts build --linker=...` keeps working machine-wide.
 #
-# wild is a linker, not a compiler driver, so rustc's `-Wl,...` arguments have to reach it
-# through `cc`. rustc passes `-C linker=wild` directly, which wild rejects (it does not know
-# -Wl,--as-needed, -nodefaultlibs and friends). Going through the C driver works: `-B` points
-# the driver at the directory holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix.
+# clang is the linker driver, everywhere, on the owner's instruction. `cc` on this box is
+# /usr/lib64/ccache/cc forwarding to GCC, so the previous `linker = "cc"` meant Rust binaries were
+# being driven by gcc. Verified: rustc -C linker=clang with the two link args below produces a
+# runnable riscv64 binary whose .comment contains "Linker: Wild 0.11.0", so clang passes rustc's
+# -Wl,/--as-needed style arguments through to wild correctly.
+#
+# wild is a linker, not a compiler driver, so it has to be reached through a C driver that
+# understands rustc's arguments. `-C linker=wild` directly fails, because wild does not know
+# -Wl,--as-needed, -nodefaultlibs and friends. Going through the driver works: `-B` points it at
+# the directory holding `ld.wild`, and `-fuse-ld=wild` selects it by suffix.
+#
+# Linker selection lives in this `linker` key, NOT in RUSTFLAGS. The `linker` key is unaffected by
+# the RUSTFLAGS precedence rule below, and adding -C linker=... to RUSTFLAGS would invalidate the
+# fingerprint of all 529 dependency units and force a ~43 minute rebuild for a link-time change.
 #
 # Verification still owed for THIS project: `readelf -p .comment <binary>` should report "Wild".
-# Run it after `mitts build --release`. Until that output exists, treat wild as configured but
-# unproven here, because `mitts check` never links anything and so never invokes a linker at all.
+# Run it after `mitts build --release`. `mitts check` never links anything, so it proves nothing
+# about the linker.
 #
 # Precedence trap: `rustflags` here is REPLACED, not merged, when RUSTFLAGS is set in the
 # environment. scripts/titan-build-env.sh therefore re-adds the same two link args, so wild is
 # used whether or not that script has been sourced.
+#
+# CC/CXX are forced here as well, so clang is used even when scripts/titan-build-env.sh has not been
+# sourced and even if the invoking shell exports CC=gcc. Without `force = true`, cargo only applies
+# these when the variable is unset, which would let a stray CC=gcc in the environment win. cc-rs
+# reads CC/CXX (candidate order gcc, cc, clang in cc 1.14.0 src/lib.rs:4575), so this is what stops
+# C build scripts in the dependency graph from silently using g++/gcc. skia-bindings is covered by
+# CLANGCC/CLANGCXX, which it prefers over CC/CXX.
+[env]
+CC = { value = "clang", force = true }
+CXX = { value = "clang++", force = true }
+CLANGCC = "clang"
+CLANGCXX = "clang++"
+
 [target.riscv64gc-unknown-linux-gnu]
-linker = "cc"
+linker = "clang"
 rustflags = [
     "-C", "link-arg=-B/home/fedora/.cargo/bin",
     "-C", "link-arg=-fuse-ld=wild",
